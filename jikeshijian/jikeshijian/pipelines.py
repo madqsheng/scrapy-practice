@@ -6,6 +6,7 @@
 
 import os
 import re
+import json
 import logging
 import html
 from datetime import datetime
@@ -665,6 +666,236 @@ def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_p
             .replace("__COMMENTS__", comments_html))
 
 
+# ---------------------------------------------------------------------------
+# 课程阅读器：把一门课的所有讲渲染成「左目录 + 右正文」单页 HTML。
+# ArticlePipeline 在爬完一门课后用它直接产出 <课程名>.html（每门课一个文档）。
+# ---------------------------------------------------------------------------
+_COURSE_LAYOUT_CSS = """
+/* ===== 极客时间风：左目录 + 右正文 ===== */
+body{margin:0;}
+.oc-shell{display:flex;min-height:100vh;background:#fafafa;}
+.sidebar{
+  width:320px;flex:0 0 320px;background:#fff;border-right:1px solid #f0f0f0;
+  height:100vh;position:sticky;top:0;overflow-y:auto;display:flex;flex-direction:column;
+}
+.sb-head{padding:22px 20px 14px;border-bottom:1px solid #f0f0f0;}
+.sb-course{font-size:20px;font-weight:700;color:#1a1a1a;line-height:1.4;margin-bottom:6px;}
+.sb-meta{font-size:13px;color:#999;}
+.sb-search{margin:14px 16px 4px;padding:9px 14px;border:1px solid #eee;border-radius:8px;
+  background:#f5f6f7;font-size:14px;color:#333;outline:none;transition:border-color .15s;}
+.sb-search:focus{border-color:#FF6A00;}
+.sb-catalog-title{display:flex;align-items:center;gap:8px;padding:14px 20px 8px;
+  font-size:15px;font-weight:700;color:#1a1a1a;}
+.sb-catalog-title::before{content:'';width:4px;height:16px;background:#FF6A00;border-radius:2px;}
+.sb-catalog-title .cnt{margin-left:auto;font-weight:400;font-size:12px;color:#999;}
+.sb-list{list-style:none;margin:0;padding:0 0 48px;}
+.sb-item{display:flex;align-items:flex-start;gap:10px;padding:12px 18px;cursor:pointer;
+  font-size:14px;color:#333;line-height:1.5;border-left:3px solid transparent;}
+.sb-item:hover{background:#fafafa;}
+.sb-item .n{color:#b0b0b0;font-size:13px;flex-shrink:0;min-width:2em;text-align:right;line-height:1.5;}
+.sb-item .t{flex:1;min-width:0;}
+.sb-item.active{color:#FF6A00;border-left-color:#FF6A00;background:#fff7f0;font-weight:600;}
+.sb-item.active .n{color:#FF6A00;}
+.main{flex:1;min-width:0;padding:28px 40px 96px;}
+.panel-nav{max-width:860px;margin:0 auto 16px;display:flex;gap:12px;align-items:center;}
+.panel-nav button{border:1px solid #e5e5e5;background:#fff;color:#333;font-size:13px;
+  padding:7px 16px;border-radius:6px;cursor:pointer;}
+.panel-nav button:hover{border-color:#FF6A00;color:#FF6A00;}
+.panel-nav .pn-pos{margin-left:auto;font-size:13px;color:#999;}
+.lecture-panel{
+  --bg:#fff;--text:#1f2328;--muted:#8a8a8a;--code-bg:#f6f8fa;
+  --border:#e5e5e5;--accent:#FF6A00;
+  background:#fff;border-radius:12px;max-width:860px;margin:0 auto;
+  padding:44px 52px 64px;box-shadow:0 1px 2px rgba(0,0,0,.05);color:#1f2328;
+}
+.lp-title{font-size:30px;font-weight:700;line-height:1.45;color:#1a1a1a;margin:0 0 22px;}
+.lp-title a{color:inherit;text-decoration:none;}
+[hidden]{display:none !important;}
+"""
+
+_COURSE_LAYOUT_JS = """<script>
+(function(){
+  var items = document.querySelectorAll('.sb-item');
+  var panels = document.querySelectorAll('.lecture-panel');
+  var posEl = document.querySelector('.pn-pos');
+  var cur = 0;
+
+  function show(idx){
+    idx = Math.max(0, Math.min(items.length - 1, idx));
+    cur = idx;
+    for(var i=0;i<panels.length;i++) panels[i].hidden = (i !== idx);
+    for(var j=0;j<items.length;j++) items[j].classList.toggle('active', j === idx);
+    if(posEl) posEl.textContent = (idx + 1) + ' / ' + panels.length;
+    if(items[idx]) items[idx].scrollIntoView({block:'nearest'});
+    window.scrollTo(0, 0);
+  }
+
+  for(var k=0;k<items.length;k++){
+    (function(i){ items[i].addEventListener('click', function(){ show(i); }); })(k);
+  }
+  var prev = document.querySelector('.pn-prev');
+  var next = document.querySelector('.pn-next');
+  if(prev) prev.addEventListener('click', function(){ show(cur - 1); });
+  if(next) next.addEventListener('click', function(){ show(cur + 1); });
+
+  var sb = document.querySelector('.sb-search');
+  if(sb){
+    sb.addEventListener('input', function(){
+      var q = sb.value.trim().toLowerCase();
+      for(var m=0;m<items.length;m++){
+        var t = items[m].textContent.toLowerCase();
+        items[m].style.display = (q === '' || t.indexOf(q) >= 0) ? '' : 'none';
+      }
+    });
+  }
+
+  document.addEventListener('keydown', function(e){
+    if(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if(e.key === 'ArrowLeft') show(cur - 1);
+    else if(e.key === 'ArrowRight') show(cur + 1);
+  });
+
+  show(0);
+})();
+</script>"""
+
+
+def _audio_block(audio_rel_path):
+    if not audio_rel_path:
+        return ''
+    return ('<div class="audio">\n'
+            '  <h3>音频</h3>\n'
+            f'  <audio controls preload="none" src="{audio_rel_path}"></audio>\n'
+            '</div>')
+
+
+def _video_block(video_rel_path):
+    if not video_rel_path:
+        return ''
+    return ('<div class="video">\n'
+            '  <h3>视频</h3>\n'
+            f'  <video controls preload="none" src="{video_rel_path}"></video>\n'
+            '</div>')
+
+
+def _fix_comment_ids(comments_html):
+    """评论区 id 改成 class，避免多讲合并后撞 ID（配合按作用域的切换脚本）。"""
+    comments_html = comments_html.replace(
+        'class="comment-list" id="cmt-latest"',
+        'class="comment-list cmt-latest"')
+    comments_html = comments_html.replace(
+        'class="comment-list" id="cmt-essence"',
+        'class="comment-list cmt-essence"')
+    return comments_html
+
+
+def _lecture_sort_key(name):
+    """给讲名排序：数字前缀优先，开篇词最前，加餐居中，结束语/结课最后。"""
+    m = re.match(r'^(\d+)', name)
+    if m:
+        return (0, int(m.group(1)), name)
+    if name.startswith('开篇词'):
+        return (0, -1, name)
+    if name.startswith(('结束语', '结课')):
+        return (0, 10000, name)
+    if '加餐' in name:
+        return (0, 5000, name)
+    return (0, 9000, name)
+
+
+def _course_enhance_script():
+    """抽出 _HTML_TEMPLATE 末尾的增强脚本，并把评论区切换改成按 .comments-section 作用域。"""
+    m = re.search(r'<script>\s*\(function\(\)\{.*?\}\)\(\);\s*</script>',
+                  _HTML_TEMPLATE, re.S)
+    if not m:
+        raise RuntimeError('模板里没找到增强 <script> 块')
+    js = m.group(0)
+
+    old = ("for(var k=0; k<cmtTabs.length; k++) cmtTabs[k].classList.remove('active');\n"
+           "      this.classList.add('active');\n"
+           "      var which = this.getAttribute('data-tab');\n"
+           "      var latest = document.getElementById('cmt-latest');\n"
+           "      var essence = document.getElementById('cmt-essence');\n"
+           "      if(latest) latest.style.display = (which==='latest') ? '' : 'none';\n"
+           "      if(essence) essence.style.display = (which==='essence') ? '' : 'none';")
+    new = ("var sec = this.closest('.comments-section');\n"
+           "      if(!sec) return;\n"
+           "      var tabs = sec.querySelectorAll('.comments-tabs .tab');\n"
+           "      for(var k=0; k<tabs.length; k++) tabs[k].classList.remove('active');\n"
+           "      this.classList.add('active');\n"
+           "      var which = this.getAttribute('data-tab');\n"
+           "      var latest = sec.querySelector('.cmt-latest');\n"
+           "      var essence = sec.querySelector('.cmt-essence');\n"
+           "      if(latest) latest.style.display = (which==='latest') ? '' : 'none';\n"
+           "      if(essence) essence.style.display = (which==='essence') ? '' : 'none';")
+    if old not in js:
+        raise RuntimeError('评论区切换脚本结构变了，请人工核对 _HTML_TEMPLATE')
+    return js.replace(old, new)
+
+
+def _render_course_reader(course_name, lectures):
+    """把一门课的讲列表渲染成「左目录 + 右正文」单页。
+
+    lectures: 有序 list of dict，每项含 title / audio / video / content / comments
+              （audio/video/comments 为完整 HTML 片段，content 为正文富文本）。
+    """
+    head = re.search(r'<head>.*?</head>', _HTML_TEMPLATE, re.S).group(0)
+    head = re.sub(r'<title>.*?</title>', '', head, flags=re.S)
+    head = head.replace(
+        '</head>',
+        '<title>{}</title>\n<style>{}</style></head>'.format(html.escape(course_name), _COURSE_LAYOUT_CSS))
+
+    hljs = '<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>'
+    enhance = _course_enhance_script()
+
+    sidebar_items = []
+    panels = []
+    for i, lec in enumerate(lectures):
+        title = lec['title']
+        num = re.match(r'^(\d+)', title)
+        num_html = f'<span class="n">{num.group(1)}</span>' if num else '<span class="n"></span>'
+        sidebar_items.append(
+            f'<li class="sb-item" data-idx="{i}">{num_html}'
+            f'<span class="t">{html.escape(title)}</span></li>')
+        panels.append(
+            f'<article class="lecture-panel" data-idx="{i}"'
+            f'{" hidden" if i else ""}>\n'
+            f'  <h1 class="lp-title">{html.escape(title)}</h1>\n'
+            f'  {lec["audio"]}\n'
+            f'  {lec["video"]}\n'
+            f'  {lec["content"]}\n'
+            f'  {lec["comments"]}\n'
+            f'</article>')
+
+    body = (
+        '<div class="oc-shell">\n'
+        '  <aside class="sidebar">\n'
+        '    <div class="sb-head">\n'
+        f'      <div class="sb-course">{html.escape(course_name)}</div>\n'
+        f'      <div class="sb-meta">共 {len(lectures)} 讲</div>\n'
+        '    </div>\n'
+        '    <input class="sb-search" type="text" placeholder="搜索课程内容">\n'
+        '    <div class="sb-catalog-title">课程目录'
+        f'<span class="cnt">共 {len(lectures)} 讲</span></div>\n'
+        '    <ul class="sb-list">\n' + '\n'.join(sidebar_items) + '\n    </ul>\n'
+        '  </aside>\n'
+        '  <main class="main">\n'
+        '    <div class="panel-nav">\n'
+        '      <button class="pn-prev">‹ 上一讲</button>\n'
+        '      <button class="pn-next">下一讲 ›</button>\n'
+        '      <span class="pn-pos">1 / {}</span>\n'.format(len(lectures)) +
+        '    </div>\n'
+        + '\n'.join(panels) +
+        '\n  </main>\n'
+        '</div>\n'
+    )
+
+    return ('<!DOCTYPE html>\n<html lang="zh-CN">\n'
+            + head + '<body>\n' + body
+            + hljs + '\n' + enhance + '\n' + _COURSE_LAYOUT_JS
+            + '\n</body>\n</html>\n')
+
+
 class CoursePipeline:
     def __init__(self, file_dir):
         self.file_dir = file_dir
@@ -698,6 +929,10 @@ class CoursePipeline:
 class ArticlePipeline:
     def __init__(self, file_dir):
         self.file_dir = file_dir
+        # 按课程缓存文章：爬完一门课后合并成一个 <课程名>.html（不再逐讲落盘）
+        self._courses = {}      # course_name(安全文件名) -> list of lecture dict
+        self._course_ids = {}   # course_name -> set of article_id（写续爬清单用）
+        self._course_titles = {}  # course_name(安全文件名) -> 原始课程名（用于页面标题显示）
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -737,22 +972,45 @@ class ArticlePipeline:
                     logger.error("Failed to download audio from %s: %s",
                                  item['article_audio_url'], exc)
 
-            # 视频课文章：HTML 里嵌入 <video> 指向「视频/<标题>.mp4」，mp4 由 VideoItem 异步下载到同一路径
+            # 视频课文章：正文里嵌入 <video> 指向「视频/<标题>.mp4」，mp4 由 VideoItem 异步下载到同一路径
             video_rel = None
             if item.get('article_video_id'):
                 video_rel = f'视频/{article_title}.mp4'
 
-            # 文章正文本身就是富文本 HTML，直接包成阅读页（保留原网页的图片/代码排版）
-            comments_html = _render_comments(item.get('comments'), item.get('comments_essence'))
-            file_path = os.path.join(self.file_dir, course_name, f'{article_title}.html')
-            os.makedirs(os.path.dirname(file_path), exist_ok=True)
-            html = _render_html(item['course_name'], item['article_title'],
-                                item['article_content'], audio_rel_path=audio_rel,
-                                video_rel_path=video_rel,
-                                comments_html=comments_html)
-            with open(file_path, 'w+', encoding='utf-8') as f:
-                f.write(html)
+            # 评论（把 id 改成 class，避免多讲合并后撞 ID）
+            comments_html = _fix_comment_ids(
+                _render_comments(item.get('comments'), item.get('comments_essence')))
+
+            # 缓存到课程下，等爬完这门课统一写 <课程名>.html（不逐讲落盘）
+            self._courses.setdefault(course_name, []).append({
+                'title': item['article_title'],       # 原始标题（含序号，用于显示与排序）
+                'audio': _audio_block(audio_rel),
+                'video': _video_block(video_rel),
+                'content': f'<div class="content">{item["article_content"]}</div>',
+                'comments': comments_html,
+            })
+            self._course_ids.setdefault(course_name, set()).add(item['article_id'])
+            self._course_titles.setdefault(course_name, item['course_name'])
         return item
+
+    def close_spider(self, spider):
+        """爬虫结束时：每门课写一个 <课程名>.html（合并阅读器）+ articles.json（续爬清单）。"""
+        for course_name, lectures in self._courses.items():
+            lectures.sort(key=lambda l: _lecture_sort_key(l['title']))
+            course_dir = os.path.join(self.file_dir, course_name)
+            os.makedirs(course_dir, exist_ok=True)
+
+            display_name = self._course_titles.get(course_name, course_name)
+            html = _render_course_reader(display_name, lectures)
+            with open(os.path.join(course_dir, f'{course_name}.html'), 'w', encoding='utf-8') as f:
+                f.write(html)
+
+            ids = sorted(self._course_ids.get(course_name, []))
+            with open(os.path.join(course_dir, 'articles.json'), 'w', encoding='utf-8') as f:
+                json.dump(ids, f)
+
+            logger.info("课程「%s」已生成 %s.html（共 %d 讲）",
+                        course_name, course_name, len(lectures))
 
     def _process_video(self, item):
         """把 VideoItem 用真实播放器（Chrome）解密抓取并合并为 mp4。

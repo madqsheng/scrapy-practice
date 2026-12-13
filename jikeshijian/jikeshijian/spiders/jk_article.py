@@ -551,29 +551,32 @@ class JkArticleSpider(scrapy.Spider):
         json_response = json.loads(response.text)
         articles = json_response['data']['list']
         file_dir = self.settings.get('FILES_STORE') or ''
+        course_name = response.meta['course_name']
+
+        # —— 增量/续爬：读续爬清单 articles.json（已抓过的文章 id），未强制重爬时跳过 ——
+        fetched_ids = set()
+        if not self.force and file_dir:
+            manifest = os.path.join(file_dir, _safe_filename(course_name), 'articles.json')
+            if os.path.exists(manifest):
+                try:
+                    with open(manifest, encoding='utf-8') as f:
+                        fetched_ids = set(json.load(f))
+                except Exception as exc:
+                    self.logger.warning("读取续爬清单失败（%s）：%s", manifest, exc)
+
         for article in articles:
             course_id = response.meta['course_id']
-            course_name = response.meta['course_name']
             article_id = article['id']
             article_title = article['article_title']
             # 视频课文章列表里带 video_id（文本/音频课为空）；用它判断该篇是否为视频。
             video_id = str(article.get('video_id') or '').strip()
 
-            # —— 增量/续爬：本地已存该文章 html 且未强制重爬，则跳过正文请求（不重写、不浪费请求）——
-            # 命名规则与 pipeline 完全一致（_safe_filename），目录结构 <课程名>/<文章标题>.html。
-            html_exists = False
-            if not self.force and file_dir:
-                existing = os.path.join(
-                    file_dir,
-                    _safe_filename(course_name),
-                    _safe_filename(article_title) + '.html',
-                )
-                html_exists = os.path.exists(existing)
-                if html_exists:
-                    self._skipped_count += 1
-                    self.logger.debug("已存在，跳过正文（增量）：%s/%s", course_name, article_title)
+            already = article_id in fetched_ids
+            if already:
+                self._skipped_count += 1
+                self.logger.debug("已存在，跳过正文（增量）：%s/%s", course_name, article_title)
 
-            if not html_exists:
+            if not already:
                 self._fetched_count += 1
                 self.settings['ARTICLE_DATA']['id'] = str(article_id)
                 Referer = 'https://time.geekbang.org/column/article/{}'.format(
@@ -593,7 +596,7 @@ class JkArticleSpider(scrapy.Spider):
                     }
                 )
             elif video_id:
-                # 正文已存在但视频 mp4 缺失时，仍补抓视频（增量不会因 html 存在而漏掉视频）。
+                # 正文已抓但视频 mp4 缺失时，仍补抓视频（增量不会因正文存在而漏掉视频）。
                 mp4_path = os.path.join(
                     file_dir, _safe_filename(course_name), '视频',
                     _safe_filename(article_title) + '.mp4',
