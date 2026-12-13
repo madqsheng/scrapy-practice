@@ -126,11 +126,15 @@ class CustomHeadersMiddleware:
     def process_request(self, request):
         # 设置Cookie
         if self.cookies:
-            cookie_dict = {cookie.split("=")[0]: cookie.split("=")[1] for cookie in self.cookies.split(";")}
+            # 正确解析 Cookie：去掉每项前后空格，且只按第一个 "=" 切分（值里可能含 "="，
+            # 如 ssxmod_itna 这类反爬 Cookie），避免名字带空格、值被截断。
+            cookie_dict = {}
+            for part in self.cookies.split(";"):
+                part = part.strip()
+                if "=" in part:
+                    key, value = part.split("=", 1)
+                    cookie_dict[key] = value
             request.cookies = cookie_dict
-            #这两种方法都不行
-            # request.headers['cookies'] = cookie_dict
-            # request.headers['cookies'] = self.cookies
             
         
         # 设置User-Agent
