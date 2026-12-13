@@ -13,6 +13,7 @@ from datetime import datetime
 
 import requests
 import scrapy
+from lxml import html as LH
 
 from jikeshijian.items import ArticleItem, CourseItem, VideoItem
 from jikeshijian.vod_helper import download_and_mux, ffmpeg_available
@@ -760,24 +761,6 @@ _COURSE_LAYOUT_JS = """<script>
 </script>"""
 
 
-def _audio_block(audio_rel_path):
-    if not audio_rel_path:
-        return ''
-    return ('<div class="audio">\n'
-            '  <h3>音频</h3>\n'
-            f'  <audio controls preload="none" src="{audio_rel_path}"></audio>\n'
-            '</div>')
-
-
-def _video_block(video_rel_path):
-    if not video_rel_path:
-        return ''
-    return ('<div class="video">\n'
-            '  <h3>视频</h3>\n'
-            f'  <video controls preload="none" src="{video_rel_path}"></video>\n'
-            '</div>')
-
-
 def _fix_comment_ids(comments_html):
     """评论区 id 改成 class，避免多讲合并后撞 ID（配合按作用域的切换脚本）。"""
     comments_html = comments_html.replace(
@@ -896,6 +879,107 @@ def _render_course_reader(course_name, lectures):
             + '\n</body>\n</html>\n')
 
 
+def _outer_html(el):
+    return LH.tostring(el, encoding='unicode').strip()
+
+
+def _extract_lecture(html_text):
+    """从单讲 HTML 里取出：标题 / 音频块 / 视频块 / 正文 / 评论区（都是完整片段）。"""
+    doc = LH.fromstring(html_text)
+    art = doc.cssselect('article.article')
+    if not art:
+        return None
+    art = art[0]
+
+    title_el = art.cssselect('h1.title')
+    title = title_el[0].text_content().strip() if title_el else ''
+
+    audio = art.cssselect('.audio')
+    video = art.cssselect('.video')
+    content = art.cssselect('.content')
+    comments = art.cssselect('section.comments-section')
+
+    return {
+        'title': title,
+        'audio': _outer_html(audio[0]) if audio else '',
+        'video': _outer_html(video[0]) if video else '',
+        'content': _outer_html(content[0]) if content else '',
+        'comments': _fix_comment_ids(_outer_html(comments[0])) if comments else '',
+    }
+
+
+def _extract_intro_content(html_text):
+    """从「课程介绍.html」里取出正文块（课程介绍的富文本内容）。"""
+    doc = LH.fromstring(html_text)
+    content = doc.cssselect('article.article .content')
+    return _outer_html(content[0]) if content else ''
+
+
+def _finalize_course(course_dir, course_name):
+    """把「课程介绍 + 全部讲」合成一个 <课程名>.html，并删除中间产物。
+
+    中间产物：单讲 HTML、课程介绍.html、articles.json。合成后统一清理，
+    最终只留 <课程名>.html + 音频/ + 视频/。
+    """
+    course_dir = os.path.abspath(course_dir)
+
+    # 课程介绍（作为右侧正文第一项，待遇与其它讲一致）
+    intro = ''
+    intro_path = os.path.join(course_dir, '课程介绍.html')
+    if os.path.exists(intro_path):
+        try:
+            with open(intro_path, encoding='utf-8') as f:
+                intro = _extract_intro_content(f.read())
+        except Exception as exc:  # noqa: BLE001
+            logger.error("读取课程介绍失败（%s）：%s", intro_path, exc)
+
+    # 收集各讲（排除课程介绍.html 与最终产物自身）
+    html_files = [
+        n for n in os.listdir(course_dir)
+        if n.endswith('.html') and n not in ('课程介绍.html', f'{course_name}.html')
+    ]
+    html_files.sort(key=lambda n: _lecture_sort_key(n[:-5]))
+
+    lectures = []
+    for name in html_files:
+        fpath = os.path.join(course_dir, name)
+        try:
+            with open(fpath, encoding='utf-8') as f:
+                parts = _extract_lecture(f.read())
+        except Exception as exc:  # noqa: BLE001
+            logger.error("读取讲 HTML 失败（%s）：%s", fpath, exc)
+            continue
+        if parts and parts['content']:
+            lectures.append(parts)
+
+    if not lectures:
+        logger.warning("课程「%s」没有可合成的讲，跳过", course_name)
+        return
+
+    lectures.sort(key=lambda l: _lecture_sort_key(l['title']))
+    merged = [{'title': '课程介绍', 'audio': '', 'video': '', 'content': intro, 'comments': ''}] + lectures
+
+    html = _render_course_reader(course_name, merged)
+    out = os.path.join(course_dir, f'{course_name}.html')
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write(html)
+    logger.info("课程「%s」已合成 %s.html（课程介绍 + %d 讲）", course_name, course_name, len(lectures))
+
+    # 清理中间产物：单讲 HTML + 课程介绍.html + articles.json
+    for name in os.listdir(course_dir):
+        if name.endswith('.html') and name != f'{course_name}.html':
+            try:
+                os.remove(os.path.join(course_dir, name))
+            except OSError as exc:
+                logger.warning("删除中间产物失败（%s）：%s", name, exc)
+    manifest = os.path.join(course_dir, 'articles.json')
+    if os.path.exists(manifest):
+        try:
+            os.remove(manifest)
+        except OSError as exc:
+            logger.warning("删除 articles.json 失败：%s", exc)
+
+
 class CoursePipeline:
     def __init__(self, file_dir):
         self.file_dir = file_dir
@@ -929,10 +1013,9 @@ class CoursePipeline:
 class ArticlePipeline:
     def __init__(self, file_dir):
         self.file_dir = file_dir
-        # 按课程缓存文章：爬完一门课后合并成一个 <课程名>.html（不再逐讲落盘）
-        self._courses = {}      # course_name(安全文件名) -> list of lecture dict
-        self._course_ids = {}   # course_name -> set of article_id（写续爬清单用）
-        self._course_titles = {}  # course_name(安全文件名) -> 原始课程名（用于页面标题显示）
+        # 本次爬到的课程（安全文件名），爬虫结束时统一合成 + 清理
+        self._courses = set()
+        self._course_ids = {}   # course_name -> set of article_id（写 articles.json 记录）
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -977,40 +1060,35 @@ class ArticlePipeline:
             if item.get('article_video_id'):
                 video_rel = f'视频/{article_title}.mp4'
 
-            # 评论（把 id 改成 class，避免多讲合并后撞 ID）
-            comments_html = _fix_comment_ids(
-                _render_comments(item.get('comments'), item.get('comments_essence')))
-
-            # 缓存到课程下，等爬完这门课统一写 <课程名>.html（不逐讲落盘）
-            self._courses.setdefault(course_name, []).append({
-                'title': item['article_title'],       # 原始标题（含序号，用于显示与排序）
-                'audio': _audio_block(audio_rel),
-                'video': _video_block(video_rel),
-                'content': f'<div class="content">{item["article_content"]}</div>',
-                'comments': comments_html,
-            })
-            self._course_ids.setdefault(course_name, set()).add(item['article_id'])
-            self._course_titles.setdefault(course_name, item['course_name'])
-        return item
-
-    def close_spider(self, spider):
-        """爬虫结束时：每门课写一个 <课程名>.html（合并阅读器）+ articles.json（续爬清单）。"""
-        for course_name, lectures in self._courses.items():
-            lectures.sort(key=lambda l: _lecture_sort_key(l['title']))
-            course_dir = os.path.join(self.file_dir, course_name)
-            os.makedirs(course_dir, exist_ok=True)
-
-            display_name = self._course_titles.get(course_name, course_name)
-            html = _render_course_reader(display_name, lectures)
-            with open(os.path.join(course_dir, f'{course_name}.html'), 'w', encoding='utf-8') as f:
+            # 先写「单讲 HTML」（进度可见 + 断点续爬依据），爬虫结束时再合成并删除
+            comments_html = _render_comments(item.get('comments'), item.get('comments_essence'))
+            file_path = os.path.join(self.file_dir, course_name, f'{article_title}.html')
+            os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            html = _render_html(item['course_name'], item['article_title'],
+                                item['article_content'], audio_rel_path=audio_rel,
+                                video_rel_path=video_rel,
+                                comments_html=comments_html)
+            with open(file_path, 'w+', encoding='utf-8') as f:
                 f.write(html)
 
-            ids = sorted(self._course_ids.get(course_name, []))
-            with open(os.path.join(course_dir, 'articles.json'), 'w', encoding='utf-8') as f:
-                json.dump(ids, f)
+            # 记录：articles.json（爬取过程中的进度记录，收尾时删除）
+            self._courses.add(course_name)
+            self._course_ids.setdefault(course_name, set()).add(item['article_id'])
+            self._write_manifest(course_name)
+        return item
 
-            logger.info("课程「%s」已生成 %s.html（共 %d 讲）",
-                        course_name, course_name, len(lectures))
+    def _write_manifest(self, course_name):
+        """把当前课程的已抓文章 id 写成 articles.json（仅作爬取期间记录）。"""
+        path = os.path.join(self.file_dir, course_name, 'articles.json')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ids = sorted(self._course_ids.get(course_name, []))
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(ids, f)
+
+    def close_spider(self, spider):
+        """爬虫结束时：把每门课的「课程介绍 + 全部讲」合成 <课程名>.html，并清理中间产物。"""
+        for course_name in sorted(self._courses):
+            _finalize_course(os.path.join(self.file_dir, course_name), course_name)
 
     def _process_video(self, item):
         """把 VideoItem 用真实播放器（Chrome）解密抓取并合并为 mp4。
