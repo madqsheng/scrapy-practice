@@ -18,6 +18,7 @@ resource/
 
 # 爬取运行日志（按爬虫项目分类，logs/<BOT_NAME>/），不纳入版本管理
 logs/
+*.log
 
 # 备份 / 压缩包
 *.zip
