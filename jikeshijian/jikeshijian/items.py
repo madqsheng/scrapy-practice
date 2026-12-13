@@ -6,11 +6,20 @@
 import scrapy
 
 # 课程数据结构
+# 数据来源：POST /serv/v1/column/intro {"cid": 课程id} -> data
+#   （离线索引 course_index.json 只有 课名->id，没有介绍，
+#     所以介绍必须按 cid 现取，不能指望解析课名的那一步顺带带出来）
 class CourseItem(scrapy.Item):
     course_id = scrapy.Field()                   # 课程id
-    course_name = scrapy.Field()                 # 课程名称
-    course_description = scrapy.Field()          # 课程简介
-    course_catalog_pic_url = scrapy.Field()      # 目录图片链接
+    course_name = scrapy.Field()                 # 课程名称（column_title 优先）
+    course_subtitle = scrapy.Field()             # 副标题（column_subtitle）
+    course_description = scrapy.Field()          # 课程介绍 HTML（column_intro）
+    course_catalog_pic_url = scrapy.Field()      # 目录图片链接（learn/product 的 column.catalog_pic_url）
+    course_poster = scrapy.Field()               # 课程封面图（column_poster）
+    course_author_name = scrapy.Field()          # 讲师姓名（author_name）
+    course_author_intro = scrapy.Field()         # 讲师简介（author_intro）
+    course_author_header = scrapy.Field()        # 讲师头像（author_header）
+    course_article_count = scrapy.Field()        # 文章总数（article_count）
 
 # 文章数据结构
 class ArticleItem(scrapy.Item):

@@ -38,6 +38,10 @@ class JkArticleSpider(scrapy.Spider):
     # 全站课程目录（含 VIP 可访问但未单买的课程），用于按名解析课程 id
     product_list_url = "https://time.geekbang.org/serv/v4/pvip/product_list"
 
+    # 课程介绍详情：POST {"cid": 课程id} -> data.column_intro / column_poster / author_*
+    # （离线索引只有 课名->id，介绍必须按 cid 现取）
+    column_intro_url = "https://time.geekbang.org/serv/v1/column/intro"
+
     def __init__(self, limit=None, courses=None, course_ids=None, force=None, rebuild_index=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._products = []  # 跨页累加「我的课程」，最后统一筛选
@@ -410,27 +414,80 @@ class JkArticleSpider(scrapy.Spider):
 
     def _emit_courses(self, courses):
         for course in courses:
-            course_item = CourseItem()
-            course_item['course_id'] = course['id']
-            course_item['course_name'] = course['title']
-            course_item['course_description'] = course.get('intro_html', '')
-            course_item['course_catalog_pic_url'] = (course.get('column') or {}).get('catalog_pic_url', '')
-            yield course_item
-
-            self.settings['COURSE_DATA']['cid'] = str(course['id'])
-            Referer = 'https://time.geekbang.org/column/intro/{}?tab=catalog'.format(
-                course['id'])
+            # 课程介绍：独立请求按 cid 现取（离线索引里没有介绍内容）。
+            # 与文章列表互不阻塞：介绍请求失败只影响「课程介绍.html」，正文照常抓。
             yield scrapy.Request(
-                url=self.articles_url,  # 获取课程里的文章
+                url=self.column_intro_url,
                 method='POST',
-                headers={'Referer': Referer},
-                body=json.dumps(self.settings['COURSE_DATA']),
-                callback=self.parse_course,
-                meta={
-                    'course_id': course['id'],
-                    'course_name': course['title']
-                }
+                headers={'Referer': 'https://time.geekbang.org/column/intro/{}?tab=catalog'.format(
+                    course['id'])},
+                body=json.dumps({"cid": int(course['id'])}),
+                callback=self.parse_course_intro,
+                errback=self.parse_course_intro_err,
+                meta={'course': course}
             )
+            yield from self._emit_articles(course)
+
+    def _emit_articles(self, course):
+        """下发某门课的「文章列表」请求。"""
+        self.settings['COURSE_DATA']['cid'] = str(course['id'])
+        Referer = 'https://time.geekbang.org/column/intro/{}?tab=catalog'.format(
+            course['id'])
+        yield scrapy.Request(
+            url=self.articles_url,  # 获取课程里的文章
+            method='POST',
+            headers={'Referer': Referer},
+            body=json.dumps(self.settings['COURSE_DATA']),
+            callback=self.parse_course,
+            meta={
+                'course_id': course['id'],
+                'course_name': course['title']
+            }
+        )
+
+    # ------------------------------------------------------------------ #
+    # 课程介绍：/serv/v1/column/intro  ->  CourseItem
+    # ------------------------------------------------------------------ #
+    def parse_course_intro(self, response):
+        course = response.meta['course']
+        try:
+            d = (json.loads(response.text) or {}).get('data') or {}
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("课程介绍响应解析失败（%s）：%s", course.get('title'), exc)
+            d = {}
+        if not isinstance(d, dict):
+            d = {}
+        if not d.get('column_intro'):
+            self.logger.warning(
+                "课程「%s」(id=%s) 未取到 column_intro（可能已下架/无权访问），课程介绍页可能为空",
+                course.get('title'), course.get('id'))
+        yield self._make_course_item(course, d)
+
+    def parse_course_intro_err(self, failure):
+        """介绍请求失败：仍生成页面（内容为空），不影响正文抓取。"""
+        course = failure.request.meta['course']
+        self.logger.warning("课程介绍请求失败，仍生成空介绍页（%s）：%s",
+                            course.get('title'), failure.value)
+        yield self._make_course_item(course, {})
+
+    @staticmethod
+    def _make_course_item(course, d):
+        """把「课程字典 + column/intro 详情」合成 CourseItem。
+
+        d 为空（请求失败）时退回课程字典里自带的 intro_html / column，尽量不空。
+        """
+        item = CourseItem()
+        item['course_id'] = course['id']
+        item['course_name'] = d.get('column_title') or course.get('title', '')
+        item['course_subtitle'] = d.get('column_subtitle', '') or ''
+        item['course_description'] = d.get('column_intro') or course.get('intro_html', '') or ''
+        item['course_catalog_pic_url'] = (course.get('column') or {}).get('catalog_pic_url', '') or ''
+        item['course_poster'] = d.get('column_poster', '') or ''
+        item['course_author_name'] = d.get('author_name', '') or ''
+        item['course_author_intro'] = d.get('author_intro', '') or ''
+        item['course_author_header'] = d.get('author_header', '') or ''
+        item['course_article_count'] = d.get('article_count', 0) or 0
+        return item
 
     def _fetch_product_list_page(self):
         body = {

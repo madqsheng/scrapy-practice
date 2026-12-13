@@ -134,7 +134,10 @@ MY_COURSES = ["Harness Agent 脚手架实战课", "AI Agent 系统设计面试�
               "DeepSeek Harness 极简入门", "Claude Code 工程化实战",
               "生产级 Agent 排雷实战", "AI Agent智能体实战课", "MCP & A2A 前沿实战", 
               "Agent 设计模式之美", "Claude Code 企业级全链路开发实战", "RAG快速开发实战",
-              "LangChain实战课","强化学习快速入门与实战"]
+              "LangChain实战课","强化学习快速入门与实战","DeepSeek Harness 前沿工程实践",
+              "Agent 驾驭工程之美","人人都是prompt工程师","Agent Skill 重构传统 SOP",
+              "Claude Code 企业级全链路开发实战","从 0 开始构建 Agent Harness","FDE 业务落地实战",
+              ""]
 
 # 直接指定课程 id（绕过名称解析）。用于「VIP 可看但 product_list 目录翻不到」的
 # 课程：从浏览器课程页 URL（.../column/intro/<id> 或 .../course/intro/<id>）拿到 id 填这里。

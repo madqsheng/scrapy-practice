@@ -96,21 +96,50 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .ln{display:block;}
   .ln-n{display:inline-block; width:2.8em; text-align:right; margin-right:1em;
     color:var(--text); font-size:.82em; font-weight:700; opacity:.55; user-select:none;}
-  /* 图片图注 + 灯箱 */
+  /* 图片图注 + 悬停「点击放大」提示 */
   .content figure.fig{margin:1.6em 0; text-align:center;}
   .content figure.fig img{margin:0 auto;}
   .content figcaption{margin-top:8px; font-size:13px; color:var(--muted); line-height:1.5;}
-  .lightbox{position:fixed; inset:0; background:rgba(30,30,30,.22); display:flex;
-    align-items:center; justify-content:center; z-index:9999; cursor:zoom-out;
-    -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); padding:40px 20px;}
-  .lightbox .lb-window{position:relative; max-width:min(1400px, 94vw); max-height:94vh;
-    overflow:auto; border-radius:10px; box-shadow:0 16px 60px rgba(0,0,0,.35);
-    background:transparent; text-align:center; padding:8px;}
-  .lightbox img{max-width:100%; max-height:86vh; width:auto; height:auto; border-radius:8px; box-shadow:0 4px 24px rgba(0,0,0,.25); background:var(--bg); display:block; margin:0 auto;}
-  .lightbox .lb-caption{margin-top:10px; padding:8px 16px; font-size:14px; color:var(--text);
-    background:var(--bg); border-radius:6px; display:inline-block; line-height:1.6;
-    box-shadow:0 2px 12px rgba(0,0,0,.1); max-width:100%;}
-  .lightbox .lb-close{position:fixed; top:10px; right:18px; color:#fff; font-size:34px; line-height:1; text-shadow:0 1px 4px rgba(0,0,0,.4);}
+  .content .imgwrap{position:relative; display:inline-block; max-width:100%; vertical-align:bottom;}
+  .content .imghint{position:absolute; right:10px; bottom:10px; padding:3px 11px;
+    border-radius:12px; background:rgba(0,0,0,.62); color:#fff; font-size:12px; line-height:1.7;
+    opacity:0; transition:opacity .15s; pointer-events:none; white-space:nowrap;}
+  .content .imgwrap:hover .imghint{opacity:1;}
+  /* 灯箱：整屏浮窗 + 放大后的图片（默认按窗口宽度铺满，长图可上下滚动） */
+  .lightbox{position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,.92);
+    display:flex; flex-direction:column; opacity:0; transition:opacity .16s ease;}
+  .lightbox.lb-show{opacity:1;}
+  .lb-bar{position:fixed; top:0; left:0; right:0; height:50px; z-index:3;
+    display:flex; align-items:center; gap:8px; padding:0 14px; color:#eee; font-size:13px;
+    background:linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,0));}
+  .lb-count{min-width:62px; opacity:.9;}
+  .lb-count.lb-pct{min-width:54px; text-align:center;}
+  .lb-spacer{flex:1;}
+  .lb-btn{background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.28);
+    color:#f0f0f0; border-radius:6px; padding:4px 10px; font-size:13px; line-height:1.6;
+    cursor:pointer;}
+  .lb-btn:hover{background:rgba(255,255,255,.24);}
+  .lb-stage{flex:1; overflow:auto; padding:58px 16px 10px; text-align:center; cursor:zoom-in;}
+  .lb-stage.lb-grabbing{cursor:grabbing;}
+  .lb-stage img{display:block; margin:0 auto; max-width:none; border-radius:4px;
+    background:#fff; box-shadow:0 10px 44px rgba(0,0,0,.55);}
+  .lb-cap{max-height:24vh; overflow:auto; color:#d8d8d8; font-size:14px; line-height:1.7;
+    text-align:center; padding:6px 24px 16px;}
+  .lb-nav{position:fixed; top:50%; transform:translateY(-50%); z-index:3; width:44px;
+    height:72px; display:flex; align-items:center; justify-content:center; font-size:34px;
+    color:#fff; background:rgba(255,255,255,.1); border:none; cursor:pointer; user-select:none;}
+  .lb-nav:hover{background:rgba(255,255,255,.24);}
+  /* 课程介绍页（课程介绍.html） */
+  .course-meta{margin:0 0 22px; padding:12px 16px; border:1px solid var(--border);
+    border-radius:8px; background:var(--code-bg); font-size:14px; color:var(--muted); line-height:1.9;}
+  .course-meta b{color:var(--text); font-weight:600;}
+  .course-author{display:flex; gap:14px; align-items:flex-start; margin:0 0 24px;}
+  .course-author img{width:56px; height:56px; border-radius:50%; object-fit:cover;
+    flex-shrink:0; border:1px solid var(--border); background:var(--code-bg);}
+  .course-author .who{font-size:15px; font-weight:600; color:var(--text); margin-bottom:4px;}
+  .course-author .bio{font-size:14px; color:var(--muted); line-height:1.7;}
+  .course-poster{max-width:340px; margin:0 0 24px;}
+  .content h3.course-h3{margin-top:1.6em;}
   /* 评论区 */
   .comments-section{margin-top:56px; padding-top:28px; border-top:1px solid var(--border);}
   .comments-header{display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;}
@@ -187,23 +216,145 @@ __COMMENTS__
     });
     bar.appendChild(ls); bar.appendChild(btn); box.insertBefore(bar, pre);
   }
-  function openLightbox(src, caption){
-    var ov=document.createElement('div'); ov.className='lightbox';
-    var win=document.createElement('div'); win.className='lb-window';
-    var im=document.createElement('img'); im.src=src; im.alt=caption||'';
-    win.appendChild(im);
-    if(caption){
-      var cap=document.createElement('div'); cap.className='lb-caption';
-      cap.textContent=caption; win.appendChild(cap);
-    }
-    var c=document.createElement('div'); c.className='lb-close'; c.textContent='×';
-    ov.appendChild(win); ov.appendChild(c);
-    function close(){ if(ov.parentNode) ov.parentNode.removeChild(ov); document.removeEventListener('keydown', keyClose); }
-    function keyClose(e){ if(e.key==='Escape') close(); }
-    ov.addEventListener('click', function(e){ if(e.target===ov || e.target===c) close(); });
-    document.addEventListener('keydown', keyClose);
-    document.body.appendChild(ov);
+  /* ================= 图片灯箱：点击正文图片 -> 整屏浮窗放大预览 ================= */
+  var GAL = [];        // 本页所有可预览图片 {src, cap, w, h}
+  var LB = null;       // 浮窗 DOM 引用，首次打开时构建
+  var cur = 0;         // 当前预览第几张
+  var natW = 0, natH = 0, scale = 1;
+
+  function mkBtn(txt, title, fn){
+    var b=document.createElement('button');
+    b.type='button'; b.className='lb-btn'; b.textContent=txt; b.title=title||'';
+    b.addEventListener('click', function(e){ e.stopPropagation(); fn(); });
+    return b;
   }
+  function buildLightbox(){
+    var ov=document.createElement('div'); ov.className='lightbox';
+    var bar=document.createElement('div'); bar.className='lb-bar';
+    var cnt=document.createElement('span'); cnt.className='lb-count';
+    var pct=document.createElement('span'); pct.className='lb-count lb-pct';
+    bar.appendChild(cnt);
+    bar.appendChild(document.createElement('span')).className='lb-spacer';
+    bar.appendChild(mkBtn(String.fromCharCode(8722), '缩小 (-)', function(){ setScale(scale/1.25); }));
+    bar.appendChild(pct);
+    bar.appendChild(mkBtn('+', '放大 (+)', function(){ setScale(scale*1.25); }));
+    bar.appendChild(mkBtn('适应', '按窗口宽度显示 (0)', function(){ setScale(fitScale()); }));
+    bar.appendChild(mkBtn('1:1', '按原始像素显示', function(){ setScale(1); }));
+    bar.appendChild(mkBtn('原图', '在新标签页打开原始图片', function(){
+      if(GAL[cur]) window.open(GAL[cur].src, '_blank'); }));
+    bar.appendChild(mkBtn('关闭', '关闭 (Esc)', closeLightbox));
+
+    var stage=document.createElement('div'); stage.className='lb-stage';
+    var im=document.createElement('img'); stage.appendChild(im);
+    var cap=document.createElement('div'); cap.className='lb-cap';
+    var prev=document.createElement('button'); prev.type='button'; prev.className='lb-nav lb-prev';
+    prev.innerHTML='&lsaquo;'; prev.title='上一张 (' + String.fromCharCode(8592) + ')';
+    var next=document.createElement('button'); next.type='button'; next.className='lb-nav lb-next';
+    next.innerHTML='&rsaquo;'; next.title='下一张 (' + String.fromCharCode(8594) + ')';
+    prev.addEventListener('click', function(e){ e.stopPropagation(); step(-1); });
+    next.addEventListener('click', function(e){ e.stopPropagation(); step(1); });
+
+    ov.appendChild(bar); ov.appendChild(stage); ov.appendChild(cap);
+    ov.appendChild(prev); ov.appendChild(next);
+    // 点空白处关闭；拖动可平移放大后的图；滚轮缩放
+    stage.addEventListener('mousedown', function(e){ if(e.target===stage||e.target===im) startDrag(e); });
+    stage.addEventListener('click', function(e){ if(e.target===stage && !movedFlag) closeLightbox(); });
+    ov.addEventListener('wheel', function(e){
+      e.preventDefault(); setScale(scale * (e.deltaY<0 ? 1.15 : 1/1.15));
+    }, {passive:false});
+    document.body.appendChild(ov);
+    LB={ov:ov, stage:stage, img:im, cap:cap, cnt:cnt, pct:pct, prev:prev, next:next};
+  }
+  // 拖动平移
+  var drag=null, movedFlag=false;
+  function startDrag(e){
+    if(!LB) return;
+    drag={x:e.clientX, y:e.clientY, l:LB.stage.scrollLeft, t:LB.stage.scrollTop};
+    movedFlag=false;
+    LB.stage.classList.add('lb-grabbing');
+    document.addEventListener('mousemove', onDrag);
+    document.addEventListener('mouseup', endDrag);
+  }
+  function onDrag(e){
+    if(!drag) return;
+    var dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+    if(Math.abs(dx)>3 || Math.abs(dy)>3) movedFlag=true;
+    LB.stage.scrollLeft = drag.l - dx;
+    LB.stage.scrollTop  = drag.t - dy;
+  }
+  function endDrag(){
+    drag=null;
+    if(LB) LB.stage.classList.remove('lb-grabbing');
+    document.removeEventListener('mousemove', onDrag);
+    document.removeEventListener('mouseup', endDrag);
+  }
+  // 「适应」比例：按浮窗宽度铺满，但不超过原图像素（避免放大后发虚）
+  function fitScale(){
+    var avail = (LB ? LB.stage.clientWidth : 1200) - 32;
+    return natW ? Math.min(avail/natW, 1) : 1;
+  }
+  function setScale(s){
+    scale = Math.max(0.1, Math.min(8, s));
+    if(!LB) return;
+    if(!natW){ LB.img.style.width=''; LB.img.style.height=''; LB.pct.textContent='—'; return; }
+    var w = Math.round(natW*scale);
+    LB.img.style.width = w + 'px';
+    LB.img.style.height = 'auto';
+    // 比浮窗还宽时左对齐，否则居中的话左侧会被裁掉且滚不到
+    LB.img.style.margin = (w > LB.stage.clientWidth - 32) ? '0' : '0 auto';
+    LB.pct.textContent = Math.round(scale*100) + '%';
+  }
+  function show(i){
+    if(!GAL.length) return;
+    cur = (i + GAL.length) % GAL.length;
+    var g = GAL[cur];
+    natW = g.w || 0; natH = g.h || 0;
+    LB.img.src = g.src;
+    LB.img.alt = g.cap || '';
+    LB.cnt.textContent = (cur+1) + ' / ' + GAL.length;
+    LB.cap.textContent = g.cap || '';
+    LB.cap.style.display = g.cap ? '' : 'none';
+    var one = GAL.length <= 1;
+    LB.prev.style.display = one ? 'none' : '';
+    LB.next.style.display = one ? 'none' : '';
+    setScale(fitScale());
+    // 还没加载过的图（拿不到 naturalWidth）：先用预加载量出真实尺寸再定比例
+    if(!natW){
+      var probe=new Image();
+      probe.onload=function(){
+        g.w=natW=probe.naturalWidth||0; g.h=natH=probe.naturalHeight||0;
+        if(GAL[cur]===g) setScale(fitScale());
+      };
+      probe.src=g.src;
+    }
+  }
+  function step(d){ show(cur + d); }
+  function openLightbox(i){
+    if(!LB) buildLightbox();
+    natW=0;
+    LB.ov.style.display='flex';
+    document.body.style.overflow='hidden';
+    var f=function(){ LB.ov.classList.add('lb-show'); };
+    if(window.requestAnimationFrame) requestAnimationFrame(f); else f();
+    show(i);
+    LB.stage.scrollTop=0;
+  }
+  function closeLightbox(){
+    if(!LB) return;
+    LB.ov.classList.remove('lb-show');
+    LB.ov.style.display='none';
+    document.body.style.overflow='';
+  }
+  document.addEventListener('keydown', function(e){
+    if(!LB || LB.ov.style.display==='none') return;
+    if(e.key==='Escape') closeLightbox();
+    else if(e.key==='ArrowLeft') step(-1);
+    else if(e.key==='ArrowRight') step(1);
+    else if(e.key==='+' || e.key==='=') setScale(scale*1.25);
+    else if(e.key==='-' || e.key==='_') setScale(scale/1.25);
+    else if(e.key==='0') setScale(fitScale());
+  });
+
   function enhanceImg(img){
     if(img.closest && img.closest('figure.fig')) return;
     var cap = img.getAttribute('title') || img.getAttribute('alt') || '';
@@ -216,7 +367,7 @@ __COMMENTS__
     if(!parentFig){
       var fig=document.createElement('figure'); fig.className='fig';
       img.parentNode.insertBefore(fig, img); fig.appendChild(img);
-      if(cap){
+      if(cap && cap!=='图片'){
         var fc=document.createElement('figcaption');
         // 极客图注里用 <br> 或 [br] 分隔多行，转成真实换行显示
         fc.textContent = cap.replace(/<br\\s*\\/?>|\\[br\\]/gi, String.fromCharCode(10));
@@ -224,7 +375,25 @@ __COMMENTS__
         fig.appendChild(fc);
       }
     }
-    img.addEventListener('click', function(e){ e.stopPropagation(); openLightbox(img.getAttribute('src'), cap); });
+    // 包一层容器放「点击放大」角标
+    var wrap=document.createElement('span'); wrap.className='imgwrap';
+    img.parentNode.insertBefore(wrap, img); wrap.appendChild(img);
+    var hint=document.createElement('span'); hint.className='imghint'; hint.textContent='点击放大';
+    wrap.appendChild(hint);
+
+    // 登记进本页画廊（alt="图片" 是极客的占位文字，不算图注）
+    var g={src:img.getAttribute('src')||'', cap:(cap && cap!=='图片') ? cap : '',
+           w:img.naturalWidth||0, h:img.naturalHeight||0};
+    var idx = GAL.push(g) - 1;
+    img.addEventListener('load', function(){ g.w=img.naturalWidth||g.w; g.h=img.naturalHeight||g.h; });
+    img.addEventListener('click', function(e){
+      e.preventDefault(); e.stopPropagation();
+      g.w = img.naturalWidth || g.w; g.h = img.naturalHeight || g.h;
+      openLightbox(idx);
+    });
+    // 图片被 <a> 包住时（极客的推广图/问卷图），拦截跳转，保证点击仍是放大预览
+    var a = img.closest ? img.closest('a') : null;
+    if(a) a.addEventListener('click', function(e){ e.preventDefault(); });
   }
   var pres=document.querySelectorAll('.content pre');
   for(var i=0;i<pres.length;i++) enhanceCode(pres[i]);
@@ -406,6 +575,70 @@ def _render_comments(comments_data, comments_essence=None):
     ).replace('__TOTAL__', str(total))
 
 
+def _render_course_body(item):
+    """拼「课程介绍.html」的正文：副标题 / 元信息 / 讲师 / 封面 / 介绍 / 目录图。
+
+    字段来自 POST /serv/v1/column/intro 的 data（column_intro 本身已是富文本 HTML，
+    内含「你将获得」「讲师介绍」「课程介绍」等小节，直接嵌入即可）。
+    """
+    parts = []
+
+    subtitle = (item.get('course_subtitle') or '').strip()
+    if subtitle:
+        parts.append(f'<p class="course-sub">{html.escape(subtitle)}</p>')
+
+    # 元信息行：讲师 / 篇数（有就显示，没有就整行省略）
+    metas = []
+    if item.get('course_author_name'):
+        metas.append('讲师：<b>{}</b>'.format(html.escape(str(item['course_author_name']))))
+    if item.get('course_article_count'):
+        metas.append('共 <b>{}</b> 篇'.format(item['course_article_count']))
+    if metas:
+        parts.append('<div class="course-meta">{}</div>'.format('　·　'.join(metas)))
+
+    # 讲师卡片
+    if item.get('course_author_name') and item.get('course_author_intro'):
+        parts.append(
+            '<div class="course-author">'
+            + (f'<img src="{item["course_author_header"]}" alt="{html.escape(str(item["course_author_name"]))}">'
+               if item.get('course_author_header') else '')
+            + '<div><div class="who">{}</div><div class="bio">{}</div></div>'
+            .format(html.escape(str(item['course_author_name'])),
+                    html.escape(str(item['course_author_intro'])))
+            + '</div>'
+        )
+
+    # 封面
+    if item.get('course_poster'):
+        parts.append(f'<img class="course-poster" src="{item["course_poster"]}" alt="课程封面">')
+
+    # 介绍正文（接口返回的富文本）
+    if item.get('course_description'):
+        parts.append(str(item['course_description']))
+    else:
+        # 接口无介绍数据（如免费公开课）：用已有元信息拼一段自然说明，不显示生硬占位
+        sub = (item.get('course_subtitle') or '').strip()
+        author = (item.get('course_author_name') or '').strip()
+        count = item.get('course_article_count')
+        bits = []
+        if sub:
+            bits.append(f'本课程为「{html.escape(sub)}」，由极客时间出品。')
+        if author:
+            bits.append(f'讲师：{html.escape(author)}。')
+        if count:
+            bits.append(f'共 {count} 讲。')
+        if not bits:
+            bits.append('该课程暂未提供文字介绍，可直接查看下方目录与各讲内容。')
+        parts.append('<p class="course-intro-fallback">{}</p>'.format(''.join(bits)))
+
+    # 课程目录图
+    if item.get('course_catalog_pic_url'):
+        parts.append('<h3 class="course-h3">课程目录</h3>')
+        parts.append(f'<img src="{item["course_catalog_pic_url"]}" alt="课程目录">')
+
+    return '\n'.join(parts)
+
+
 def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_path=None, comments_html=''):
     audio_block = ""
     if audio_rel_path:
@@ -450,17 +683,15 @@ class CoursePipeline:
             if not os.path.exists(folder_path):
                 os.makedirs(folder_path)
 
-            # 课程简介 + 课程目录图，本身就是 HTML，直接拼接后包成阅读页
-            body = (
-                '<h3>课程介绍</h3>'
-                + item['course_description']
-                + '<h3>课程目录</h3>'
-                + f'<img src="{item["course_catalog_pic_url"]}" alt="课程目录">'
-            )
-            html = _render_html(item['course_name'], item['course_name'], body)
+            html = _render_html(item['course_name'], item['course_name'],
+                                _render_course_body(item))
             file_path = os.path.join(folder_path, '课程介绍.html')
             with open(file_path, 'w+', encoding='utf-8') as f:
                 f.write(html)
+            if not item['course_description']:
+                logger.warning(
+                    "课程「%s」的介绍内容为空（接口没返回 column_intro），"
+                    "课程介绍.html 只有目录部分", item['course_name'])
         return item
 
 
