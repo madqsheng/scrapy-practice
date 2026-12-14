@@ -1495,15 +1495,26 @@ class CoursePipeline:
 
 
 class ArticlePipeline:
-    def __init__(self, file_dir):
+    def __init__(self, file_dir, spider=None):
         self.file_dir = file_dir
+        self.spider = spider      # 断点续爬：把「讲已落盘 / 视频结果」回报给 spider
         # 本次爬到的课程（安全文件名），爬虫结束时统一合成 + 清理
         self._courses = set()
         self._course_ids = {}   # course_name -> set of article_id（写 articles.json 记录）
 
     @classmethod
     def from_crawler(cls, crawler):
-        return cls(file_dir=crawler.settings.get('FILES_STORE'))
+        return cls(file_dir=crawler.settings.get('FILES_STORE'), spider=crawler.spider)
+
+    def _notify(self, method, *args):
+        """回调 spider 上的进度钩子；spider 没实现或报错都不影响落盘。"""
+        cb = getattr(self.spider, method, None)
+        if not cb:
+            return
+        try:
+            cb(*args)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("进度回调 %s 失败：%s", method, exc)
 
     # 解析item里的内容
     def process_item(self, item):
@@ -1579,6 +1590,8 @@ class ArticlePipeline:
             self._courses.add(course_name)
             self._course_ids.setdefault(course_name, set()).add(item['article_id'])
             self._write_manifest(course_name)
+            # 断点续爬：这一讲已完整落盘（正文+评论+音视频路径都写进 html 了）
+            self._notify('_on_lecture_saved', item['course_name'], item['article_id'])
         return item
 
     def _fetch_subtitles(self, item):
@@ -1642,9 +1655,13 @@ class ArticlePipeline:
                 "可用环境变量 FFMPEG_BIN 指定其绝对路径，或把 ffmpeg 加入 PATH 后重跑"
                 "（scrapy crawl jk -a courses=课程名 -a force=1）。",
                 item['course_name'], item['article_title'])
+            self._notify('_on_video_result', item['course_name'], item['article_title'],
+                         False, '找不到 ffmpeg')
             return
         if not item.get('play_auth') and not item.get('m3u8_url'):
             logger.error("【视频未下载】%s/%s 缺少播放凭证", item['course_name'], item['article_title'])
+            self._notify('_on_video_result', item['course_name'], item['article_title'],
+                         False, '缺少播放凭证')
             return
         video_dir = os.path.join(self.file_dir, VIDEO_DIRNAME, course_name)
         os.makedirs(video_dir, exist_ok=True)
@@ -1659,6 +1676,7 @@ class ArticlePipeline:
             if not want_h or (cur_h and cur_h >= want_h * 0.95):
                 logger.info("视频已存在且清晰度达标（%sx%s），跳过：%s/%s",
                             cur_w, cur_h, item['course_name'], item['article_title'])
+                self._notify('_on_video_result', item['course_name'], item['article_title'], True)
                 return
             logger.info("视频清晰度不足（现 %sx%s < 目标 %sp），重新下载：%s/%s",
                         cur_w, cur_h, want_h, item['course_name'], item['article_title'])
@@ -1678,3 +1696,4 @@ class ArticlePipeline:
                     got_w, got_h, want_h, item.get('definition') or '')
         else:
             logger.error("【视频下载失败】%s/%s：%s", item['course_name'], item['article_title'], msg)
+        self._notify('_on_video_result', item['course_name'], item['article_title'], bool(ok), msg)

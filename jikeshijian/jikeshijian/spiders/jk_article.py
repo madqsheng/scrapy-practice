@@ -3,8 +3,11 @@ import re
 import scrapy
 import json
 import time
+import shutil
 import asyncio
 from pathlib import Path
+
+from scrapy import signals
 
 from jikeshijian.items import ArticleItem, CourseItem
 # 复用 pipeline 的文件名安全化规则与目录常量，保证「跳过判断」与「落盘命名」完全一致，不会比错文件。
@@ -92,6 +95,21 @@ class JkArticleSpider(scrapy.Spider):
         self._skipped_count = 0
         # 整门跳过的课程数（根目录已有 <课程>.html，本次一个请求都不发）
         self._skipped_courses = 0
+
+        # 断点续爬（.resume.json）运行时状态，_init_progress() 里按模式初始化
+        self._progress_path = ''      # 空 = 本模式不启用进度记录
+        self._resume_active = False   # 本次是否为「上次中断后的重跑」
+        self._resume_done = []        # 上次已完成的课程名
+        self._resume_failed = {}      # 上次中断点的记录（course/reason/error/at）
+        self._done_courses = []       # 本次已完成的课程（按完成顺序）
+        self._plan = {}               # 课程名 -> 该课应有的 article_id 集合
+        self._saved = {}              # 课程名 -> 已落盘的 article_id 集合
+        self._bad_videos = {}         # 课程名 -> [失败的视频说明]
+        self._current_course = ''     # 正在爬的课程（中断时写进记录）
+        self._planned_names = []      # 本次名单（顺序）
+        self._failed_info = {}        # 本次异常结束时的中断点
+        self._last_error = ''         # 最后一条 spider 异常摘要
+        self._started_at = time.strftime('%Y-%m-%d %H:%M:%S')
 
         # courses：命令行指定要爬的课程名（精确匹配 title）。
         #   支持两种写法：
@@ -184,6 +202,10 @@ class JkArticleSpider(scrapy.Spider):
         if self.rebuild_index:
             yield self._start_rebuild_index()
             return
+        # 断点续爬：载入/新建中断记录（仅裸跑 scrapy crawl jk 时启用）
+        self._init_progress()
+        if self.crawler:
+            self.crawler.signals.connect(self._on_spider_error, signal=signals.spider_error)
         # 构造「我的课程」请求体。指定课程模式下去掉 type 过滤，否则非专栏课程
         # （p29/q/p35/c3 等）会被漏掉，导致按名匹配不到。
         # 离线课名解析放在 _resolve_courses（同步回调）里做，这里只负责拿到课程列表。
@@ -417,6 +439,21 @@ class JkArticleSpider(scrapy.Spider):
         # 且命令行没传 courses / course_ids。命令行显式点名的课视为「我就是要爬这门」，
         # 一律不跳过（追更新时最常用）。
         skip_done_courses = (not self.courses) and (not self.course_ids)
+        self._planned_names = list(names)
+
+        # —— 续跑：上次中断过，就把中断那门课的临时产物清掉，从它开始重爬 ——
+        # 已完成的其他课由下面的「已有 <课程>.html」规则跳过，不重复请求。
+        if self._resume_active and names:
+            failed_course = (self._resume_failed or {}).get('course') or ''
+            if failed_course:
+                self._clean_partial_course(failed_course)
+                if failed_course in names:
+                    self.logger.info(
+                        "【续跑】从上次中断的「%s」继续（名单里它之前的课按已完成跳过）",
+                        failed_course)
+                else:
+                    self.logger.warning(
+                        "【续跑】上次中断的「%s」已不在名单里，按名单顺序从头处理", failed_course)
         for name in names:
             hit, via_norm = _lookup(name)
             if hit:
@@ -627,6 +664,11 @@ class JkArticleSpider(scrapy.Spider):
         json_response = json.loads(response.text)
         articles = json_response['data']['list']
         file_dir = self.settings.get('FILES_STORE') or ''
+        # 断点续爬：记下「正在爬哪门」和「这门该有多少讲」，用于判定整门完成 + 中断定位
+        self._current_course = response.meta['course_name']
+        if self._progress_path:
+            self._plan[self._current_course] = {str(a['id']) for a in articles}
+            self._write_progress()
         for article in articles:
             course_id = response.meta['course_id']
             course_name = response.meta['course_name']
@@ -653,6 +695,9 @@ class JkArticleSpider(scrapy.Spider):
                 if html_exists:
                     self._skipped_count += 1
                     self.logger.debug("已存在，跳过正文（增量）：%s/%s", course_name, article_title)
+                    # 这讲本来就已落盘：一并记进进度，否则「整门课全部复用」的课
+                    # 永远不会被判定为完成
+                    self._on_lecture_saved(course_name, article_id)
 
             if not html_exists:
                 self._fetched_count += 1
@@ -699,6 +744,8 @@ class JkArticleSpider(scrapy.Spider):
         item = ArticleItem()
         item['course_id'] = meta['course_id']
         item['course_name'] = meta['course_name']
+        # 断点续爬：把「正在处理哪门课」更新到最新，中断时才知道停在哪
+        self._current_course = meta['course_name']
         item['article_id'] = meta['article_id']
         item['article_title'] = meta['article_title']
         item['article_content'] = article['article_content']
@@ -931,8 +978,148 @@ class JkArticleSpider(scrapy.Spider):
             item['comments'] = empty
             yield item
 
+    # ------------------------------------------------------------------ #
+    # 断点续爬：中断记录 .resume.json
+    # ------------------------------------------------------------------ #
+    # 只服务于「裸跑 scrapy crawl jk」（名单来自 settings.MY_COURSES）：
+    #   - 开跑就写一份进度：开始时间、本次名单、已完成课程、当前课程；
+    #   - 某门课所有讲都落盘 → 记进 done 并立刻落盘；
+    #   - 正常跑完（closed reason=finished）→ 删文件，正常跑完不留痕；
+    #   - 中途异常（断网/关窗/Ctrl-C）→ 保留文件并写入中断点：哪门课、什么原因；
+    #   - 下次开跑发现文件 → 判定为「重跑」：已完成的课靠 <课程>.html 跳过，
+    #     并先清掉中断那门课的临时产物，从它开始重新爬。
+    RESUME_FILENAME = '.resume.json'
+
+    def _bare_mode(self):
+        """是否「裸跑」：名单来自 settings.MY_COURSES，命令行没点名。"""
+        return (not self.courses) and (not self.course_ids) and bool(self.settings.get('MY_COURSES'))
+
+    def _init_progress(self):
+        """开跑时载入或新建中断记录。非裸跑模式什么都不做。"""
+        self._started_at = time.strftime('%Y-%m-%d %H:%M:%S')
+        if not self._bare_mode():
+            return
+        store = self.settings.get('FILES_STORE') or ''
+        if not store:
+            return
+        self._progress_path = os.path.join(store, self.RESUME_FILENAME)
+        if os.path.exists(self._progress_path):
+            data = {}
+            try:
+                with open(self._progress_path, encoding='utf-8') as f:
+                    data = json.load(f) or {}
+            except Exception as exc:  # noqa: BLE001
+                self.logger.warning("中断记录读取失败（%s），按全新运行处理：%s",
+                                    self._progress_path, exc)
+            if data:
+                self._resume_active = True
+                self._resume_done = [str(x) for x in (data.get('done') or [])]
+                self._resume_failed = data.get('failed') or {}
+                self._done_courses = list(self._resume_done)
+                self._bad_videos = {str(k): list(v) for k, v in (data.get('failed_videos') or {}).items()}
+                self.logger.info(
+                    "【续跑】发现上次中断的记录（%s 开始）：已完成 %d 门%s；停在「%s」（%s）",
+                    data.get('started_at', '?'), len(self._resume_done),
+                    ('：' + '、'.join(self._resume_done)) if self._resume_done else '',
+                    self._resume_failed.get('course') or data.get('in_progress') or '未知',
+                    self._resume_failed.get('reason') or '原因未记录',
+                )
+        self._write_progress()
+
+    def _write_progress(self):
+        """把当前进度写盘（每次都整份覆盖，不会越积越多）。"""
+        if not self._progress_path:
+            return
+        doc = {
+            'started_at': self._started_at,
+            'updated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'mode': 'scrapy crawl jk（MY_COURSES）',
+            'planned': list(self._planned_names or (self.settings.get('MY_COURSES') or [])),
+            'done': list(self._done_courses),
+            'in_progress': self._current_course,
+            'failed': self._failed_info or {},
+            'failed_videos': {k: v for k, v in self._bad_videos.items() if v},
+        }
+        tmp = self._progress_path + '.tmp'
+        try:
+            os.makedirs(os.path.dirname(self._progress_path), exist_ok=True)
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(doc, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self._progress_path)   # 原子替换，断电不会留半份
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("中断记录写入失败：%s", exc)
+
+    def _on_spider_error(self, failure, response, spider):
+        """记下最后一条异常，供中断时写进记录。"""
+        try:
+            msg = failure.getErrorMessage() or ''
+            tb = failure.getTraceback() or ''
+        except Exception:  # noqa: BLE001
+            msg, tb = str(failure), ''
+        line = (tb.strip().splitlines() or [''])[-1]
+        self._last_error = f"{type(failure.value).__name__}: {msg}" + (f" | {line}" if line else '')
+        self._last_error = self._last_error[:800]
+
+    def _on_lecture_saved(self, course_name, article_id):
+        """pipeline 落盘完一讲后回调（单讲 HTML 已写好）。"""
+        if not self._progress_path:
+            return
+        self._saved.setdefault(course_name, set()).add(str(article_id))
+        self._check_course_done(course_name)
+
+    def _on_video_result(self, course_name, article_title, ok, msg=''):
+        """pipeline 处理完一讲视频后回调。"""
+        if not self._progress_path:
+            return
+        if not ok:
+            self._bad_videos.setdefault(course_name, []).append(
+                f"{article_title}：{msg}" if msg else article_title)
+            self._write_progress()
+        self._check_course_done(course_name)
+
+    def _check_course_done(self, course_name):
+        """该课所有讲都落盘、且没有失败视频 → 记进 done。"""
+        if not self._progress_path or course_name in self._done_courses:
+            return
+        need = self._plan.get(course_name)
+        if not need or not need.issubset(self._saved.get(course_name, set())):
+            return
+        if self._bad_videos.get(course_name):
+            return
+        self._done_courses.append(course_name)
+        total = len(self._planned_names) or '?'
+        self.logger.info("【续跑】课程完成（%s/%s）：%s", len(self._done_courses), total, course_name)
+        self._write_progress()
+
+    def _clean_partial_course(self, course_name):
+        """清掉中断课程的临时产物：.work/<课程>/ 整个目录 + 视频残片。
+
+        已下完的 mp4 保留——重爬时 pipeline 会按清晰度复用，不会重下。
+        """
+        store = self.settings.get('FILES_STORE') or ''
+        if not store or not course_name:
+            return
+        safe = _safe_filename(course_name)
+        removed = []
+        work = os.path.join(store, WORK_DIRNAME, safe)
+        if os.path.isdir(work):
+            shutil.rmtree(work, ignore_errors=True)
+            removed.append(f'{WORK_DIRNAME}/{safe}/')
+        vdir = os.path.join(store, VIDEO_DIRNAME, safe)
+        if os.path.isdir(vdir):
+            for name in os.listdir(vdir):
+                path = os.path.join(vdir, name)
+                try:
+                    if name.endswith('.part.mp4') or (name.endswith('.mp4') and os.path.getsize(path) == 0):
+                        os.remove(path)
+                        removed.append(f'{VIDEO_DIRNAME}/{safe}/{name}')
+                except OSError:
+                    pass
+        self.logger.info("【续跑】清理中断课程「%s」的临时产物：%s",
+                         course_name, '、'.join(removed) or '无残留')
+
     def closed(self, reason):
-        """爬虫结束时打印增量汇总，让你一眼确认「续上了」还是「全量重爬了」。"""
+        """爬虫结束时：打印增量汇总；并按结果保留/删除中断记录。"""
         if self.rebuild_index:
             self.logger.info(
                 "【重建索引】完成：共写入 %d 门课程名↔id 映射到 %s",
@@ -943,4 +1130,30 @@ class JkArticleSpider(scrapy.Spider):
         self.logger.info(
             "【增量汇总】模式=%s | 本次新抓 %d 篇 | 跳过已存 %d 篇 | 整门跳过 %d 门",
             mode, self._fetched_count, self._skipped_count, self._skipped_courses,
+        )
+
+        # 断点续爬：正常跑完删记录；异常结束留下中断点
+        if not self._progress_path:
+            return
+        if reason == 'finished':
+            try:
+                os.remove(self._progress_path)
+                self.logger.info("【续跑】本次全部跑完（完成 %d 门），已清除中断记录",
+                                 len(self._done_courses))
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                self.logger.warning("中断记录删除失败：%s", exc)
+            return
+        self._failed_info = {
+            'course': self._current_course or '',
+            'reason': reason,
+            'error': self._last_error,
+            'at': time.strftime('%Y-%m-%d %H:%M:%S'),
+        }
+        self._write_progress()
+        self.logger.warning(
+            "【续跑】本次异常结束（reason=%s），中断点已写入 %s：课程「%s」。"
+            "下次执行 scrapy crawl jk 会自动跳过已完成的 %d 门、清掉这门课的临时文件后接着爬",
+            reason, self._progress_path, self._current_course or '未知', len(self._done_courses),
         )
