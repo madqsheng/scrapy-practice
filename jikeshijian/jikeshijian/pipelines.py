@@ -91,6 +91,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .content p{margin:1em 0;}
   .content img{max-width:100%; height:auto; display:block; margin:24px auto;
     border:1px solid var(--border); border-radius:6px; cursor:zoom-in;}
+  /* 正文内嵌视频：极客原文用 <div data-component="video"> 包裹，那个 div 没有 class，
+     命中不了下面 .video video 那条规则。这里必须单独约束宽度，否则 video 按原始
+     分辨率（常见 1920/2560）铺开，直接把版心撑破。 */
+  .content video{max-width:100%; height:auto; display:block; margin:24px auto;
+    background:#000; border-radius:8px;}
   /* 文章开头通栏封面图（article_cover） */
   .cover{margin:0 0 28px; text-align:center;}
   .cover img{max-width:100%; width:100%; height:auto; display:block; margin:0 auto;
