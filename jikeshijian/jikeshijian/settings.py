@@ -136,6 +136,11 @@ MY_PRODUCT_DATA = {
 # 空格不一致的情况，那是索引里的原名，不是笔误。爬虫比对课名时也会忽略空格差异
 # （见 jk_article._resolve_offline 的 by_norm 兜底），两边写哪种都能匹配上。
 # 更新中/未完结的课不用管：有多少章节就下多少，增量模式下次再补。
+#
+# 课程级跳过：名单里的课，如果 FILES_STORE 根目录已有 <课程名>.html（合成页），
+# 整门课直接跳过、一个请求都不发（见 jk_article._resolve_offline）。
+# 想让某门重爬：加 -a force=1，或删掉那个 html。代价是跳过期间该课的新增章节
+# 也不会被补——要追更新就得先 force 重爬或删文件。
 MY_COURSES = [
     # —— Agent / 大模型工程 ——
     "智能语音 Agent 开发实战",

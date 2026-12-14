@@ -21,6 +21,30 @@ _INDEX_PATH = Path(__file__).resolve().parent.parent / 'course_index.json'
 _WS_RE = re.compile(r'[\s\u3000\u00a0]+')
 
 
+def _course_html_path(file_dir, course_name):
+    """课程「合成页」在根目录的路径：<FILES_STORE>/<课程名>.html。
+
+    文件名必须和 pipelines 落盘时一致（`_safe_filename`），否则课名里带
+    : / ｜ 这类字符时会判断错位——明明有文件却以为没有，白爬一遍。
+    """
+    if not file_dir or not course_name:
+        return ''
+    return os.path.join(file_dir, f'{_safe_filename(course_name)}.html')
+
+
+def _course_already_done(file_dir, course_name):
+    """该课程是否已完整落地：根目录合成页存在且非空。
+
+    判「非空」是防上一轮合成时 Ctrl-C 留下半截文件——只判存在的话，
+    这个残file 会永久挡掉这门课，以后再也补不上。
+    返回 (是否已存在, 路径)。
+    """
+    path = _course_html_path(file_dir, course_name)
+    if path and os.path.exists(path) and os.path.getsize(path) > 0:
+        return True, path
+    return False, path
+
+
 class JkArticleSpider(scrapy.Spider):
     name = "jk"
     allowed_domains = ["time.geekbang.org", "aliyuncs.com"]
@@ -60,11 +84,14 @@ class JkArticleSpider(scrapy.Spider):
 
         # force：强制全量重爬开关（-a force=1）。默认 False（增量模式：本地已存的
         # 文章 html 自动跳过，只补缺失/新增）。设 True 时忽略本地已存、全部重新抓取。
+        # 注意它同时绕过「课程级跳过」（根目录已有 <课程名>.html 就整门不爬）。
         self.force = str(force or '').strip() in ('1', 'true', 'True', 'yes')
 
         # 增量统计：本次新抓 / 跳过已存 的篇数，结束时汇总打印
         self._fetched_count = 0
         self._skipped_count = 0
+        # 整门跳过的课程数（根目录已有 <课程>.html，本次一个请求都不发）
+        self._skipped_courses = 0
 
         # courses：命令行指定要爬的课程名（精确匹配 title）。
         #   支持两种写法：
@@ -384,15 +411,35 @@ class JkArticleSpider(scrapy.Spider):
 
         resolved = []
         missing = []
+        done_skipped = []
+        file_dir = self.settings.get('FILES_STORE') or ''
         for name in names:
             hit, via_norm = _lookup(name)
             if hit:
                 cid, title = hit
-                resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}})
                 if via_norm:
                     self.logger.info("课程「%s」忽略空格差异后匹配到索引标题「%s」", name, title)
+                # —— 课程级跳过：根目录已有 <课程名>.html 就不爬这门 ——
+                # 放在这里（拿到 id、还没下发任何请求之前），所以命中的课程
+                # 连章节列表都不会去查，真正零请求。force=1 可绕过。
+                done, done_path = _course_already_done(file_dir, title)
+                if done and not self.force:
+                    done_skipped.append(f"{title}（{os.path.getsize(done_path) / 1048576:.1f}MB）")
+                    continue
+                if done and self.force:
+                    self.logger.info("强制模式：虽已有 %s，仍按 force=1 重爬「%s」",
+                                     os.path.basename(done_path), title)
+                resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}})
             else:
                 missing.append(name)
+
+        self._skipped_courses = len(done_skipped)
+        if done_skipped:
+            self.logger.info(
+                "【整门跳过】%d 门已有合成页，本次不爬（一个请求都不发）：%s"
+                "。要重爬请加 -a force=1，或删掉对应的 html",
+                len(done_skipped), "、".join(done_skipped),
+            )
         # 直接指定 id 的，追加（按 id 去重，避免 EXTRA 把同名不同写法映射成同一门重复爬）
         if self.course_ids:
             resolved_ids = {int(c['id']) for c in resolved}
@@ -890,6 +937,6 @@ class JkArticleSpider(scrapy.Spider):
             return
         mode = "强制全量重爬" if self.force else "增量（跳过已存）"
         self.logger.info(
-            "【增量汇总】模式=%s | 本次新抓 %d 篇 | 跳过已存 %d 篇",
-            mode, self._fetched_count, self._skipped_count,
+            "【增量汇总】模式=%s | 本次新抓 %d 篇 | 跳过已存 %d 篇 | 整门跳过 %d 门",
+            mode, self._fetched_count, self._skipped_count, self._skipped_courses,
         )
