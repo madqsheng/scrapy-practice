@@ -1089,8 +1089,19 @@ _COURSE_LAYOUT_JS = """<script>
   var nextBtn = document.querySelector('.page-turn.next');
   var cur = 0;
 
+  // 目录项与正文面板的对应一律走 data-idx，不能依赖 DOM 下标。
+  // 目录按章节分组渲染，同一 chapter_id 的讲会被排在一起，顺序未必等于正文
+  // 面板（按接口返回顺序）的顺序。早期版本用同一个下标同时索引两边，遇到这种
+  // 课就整体错位一格：点「【直播回放】」显示的反而是「01｜xxx」的内容。
+  function itemByIdx(k){
+    for(var i=0;i<items.length;i++){
+      if(items[i].getAttribute('data-idx') === String(k)) return items[i];
+    }
+    return null;
+  }
   function titleOf(i){
-    var t = items[i] ? items[i].querySelector('.t') : null;
+    var it = itemByIdx(i);
+    var t = it ? it.querySelector('.t') : null;
     return t ? t.textContent.trim() : '';
   }
   // 切讲时把所有音视频停掉：面板只是被 hidden（display:none），
@@ -1103,26 +1114,29 @@ _COURSE_LAYOUT_JS = """<script>
     }
   }
   function show(idx){
-    idx = Math.max(0, Math.min(items.length - 1, idx));
+    idx = Math.max(0, Math.min(panels.length - 1, idx));
     cur = idx;
     stopAllMedia(null);                 // 换讲先停播，避免上一篇的声音跟过来
-    for(var i=0;i<panels.length;i++) panels[i].hidden = (i !== idx);
-    for(var j=0;j<items.length;j++) items[j].classList.toggle('active', j === idx);
+    for(var i=0;i<panels.length;i++)
+      panels[i].hidden = (panels[i].getAttribute('data-idx') !== String(idx));
+    for(var j=0;j<items.length;j++)
+      items[j].classList.toggle('active', items[j].getAttribute('data-idx') === String(idx));
     // 侧边翻页按钮：到头置灰，tooltip 显示目标讲标题
     if(prevBtn){
       prevBtn.disabled = (idx === 0);
       prevBtn.title = idx > 0 ? ('上一篇：' + titleOf(idx - 1)) : '已经是第一篇';
     }
     if(nextBtn){
-      nextBtn.disabled = (idx === items.length - 1);
-      nextBtn.title = idx < items.length - 1 ? ('下一篇：' + titleOf(idx + 1)) : '已经是最后一篇';
+      nextBtn.disabled = (idx === panels.length - 1);
+      nextBtn.title = idx < panels.length - 1 ? ('下一篇：' + titleOf(idx + 1)) : '已经是最后一篇';
     }
-    if(items[idx]) items[idx].scrollIntoView({block:'nearest'});
+    var curItem = itemByIdx(idx);
+    if(curItem) curItem.scrollIntoView({block:'nearest'});
     window.scrollTo(0, 0);
   }
 
   for(var k=0;k<items.length;k++){
-    (function(i){ items[i].addEventListener('click', function(){ show(i); }); })(k);
+    (function(el){ el.addEventListener('click', function(){ show(+el.getAttribute('data-idx')); }); })(items[k]);
   }
   if(prevBtn) prevBtn.addEventListener('click', function(){ show(cur - 1); });
   if(nextBtn) nextBtn.addEventListener('click', function(){ show(cur + 1); });
@@ -1253,15 +1267,18 @@ def _render_course_reader(course_name, lectures):
                 f'<span class="t">{html.escape(rest)}</span></li>')
 
     # ---- 左侧目录：按 chapter_id 分组 ----
-    groups = []       # [(章节名, [idx, ...])]，保持首次出现顺序
-    group_index = {}  # chapter_id -> 在 groups 中的位置
+    # 只合并「连续出现」的同章节，绝不把后面的讲拽回前面的组。
+    # 早期版本用 group_index 做全局归并，于是「【直播回放】」这种 chapter_id
+    # 挂在开篇词章节下、实际排在最后一篇的小节，被塞回「第 1 部分」，
+    # 目录顺序变成 [0,1,15,2,3,...]，与正文面板顺序 [0,1,2,...] 错位一格。
+    groups = []       # [(chapter_id, [idx, ...])]，顺序与 lectures 严格一致
+    last_cid = None
     for i, lec in enumerate(lectures):
         cid = lec.get('chapter_id', '') or ''
-        if cid in group_index:
-            groups[group_index[cid]][1].append(i)
-        else:
-            group_index[cid] = len(groups)
-            groups.append((cid, [i]))
+        if not groups or cid != last_cid:
+            groups.append((cid, []))
+            last_cid = cid
+        groups[-1][1].append(i)
 
     sidebar_chunks = []
     fallback_no = 0
