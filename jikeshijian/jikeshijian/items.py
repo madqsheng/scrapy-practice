@@ -34,8 +34,8 @@ class ArticleItem(scrapy.Item):
     course_id = scrapy.Field()
     course_name = scrapy.Field()
     chapter_id = scrapy.Field()         # 所属章节 id，用于合成阅读器时按「篇」分组
-    comments = scrapy.Field()           # /serv/v4/comment/list 评论（最新，sort=0）
-    comments_essence = scrapy.Field()   # 同一接口评论（精选，sort=1）
+    comments = scrapy.Field()           # /serv/v4/comment/list 评论（最新=时间降序，sort=1）
+    comments_essence = scrapy.Field()   # 同一接口评论（精选=点赞降序，sort=0，官网默认）
     article_video_id = scrapy.Field()   # 视频课文章的 video_id（文本/音频课为空）
 
 # 视频数据结构：由 spider 调 video_play_auth + GetPlayInfo 取得播放地址后，

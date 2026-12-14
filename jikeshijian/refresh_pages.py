@@ -88,14 +88,22 @@ def fetch_intro(cid, referer):
 
 
 def refresh_intro(dry_run=False):
-    """按课程目录名 -> 索引查 id -> 抓介绍 -> 重写 课程介绍.html。"""
+    """按课程目录名 -> 索引查 id -> 抓介绍 -> 重写中间产物 课程介绍.html。
+
+    新布局下课程介绍.html 位于 <FILES_STORE>/.work/<课程名>/（爬虫运行期间存在，
+    合成后会被清理）；若要让新介绍进入最终 HTML，改完后需重跑爬虫触发生成。
+    """
     if not INDEX_PATH.exists():
         print(f'[课程介绍] 找不到索引 {INDEX_PATH}，先跑 scrapy crawl jk -a rebuild_index=1')
         return
     index = json.loads(INDEX_PATH.read_text(encoding='utf-8')).get('by_title', {})
 
+    work_root = FILES_STORE / '.work'
+    if not work_root.exists():
+        print(f'[课程介绍] 找不到中间产物目录 {work_root}（先跑一次爬虫生成 .work/<课程名>/）')
+        return
     ok = miss = 0
-    for course_dir in sorted(p for p in FILES_STORE.iterdir() if p.is_dir()):
+    for course_dir in sorted(p for p in work_root.iterdir() if p.is_dir()):
         name = course_dir.name
         cid = index.get(name)
         if not cid:

@@ -6,8 +6,8 @@ import asyncio
 from pathlib import Path
 
 from jikeshijian.items import ArticleItem, CourseItem
-# 复用 pipeline 的文件名安全化规则，保证「跳过判断」与「落盘命名」完全一致，不会比错文件。
-from jikeshijian.pipelines import _safe_filename
+# 复用 pipeline 的文件名安全化规则与目录常量，保证「跳过判断」与「落盘命名」完全一致，不会比错文件。
+from jikeshijian.pipelines import _safe_filename, VIDEO_DIRNAME, WORK_DIRNAME
 
 # 离线课程索引（由第四种模式 `scrapy crawl jk -a rebuild_index=1` 重建，写入本文件同级
 # course_index.json）。优先用它离线解析课名，不再依赖运行时接口；索引缺失时才回退到
@@ -563,11 +563,13 @@ class JkArticleSpider(scrapy.Spider):
             chapter_id = str(article.get('chapter_id') or '').strip()
 
             # —— 增量/续爬：本地已存该讲 HTML 且未强制重爬，则跳过正文请求 ——
-            # 命名规则与 pipeline 一致（_safe_filename），目录结构 <课程名>/<标题>.html。
+            # 命名规则与 pipeline 一致（_safe_filename），单讲中间产物位于
+            # <FILES_STORE>/.work/<课程名>/<标题>.html。
             html_exists = False
             if not self.force and file_dir:
                 existing = os.path.join(
                     file_dir,
+                    WORK_DIRNAME,
                     _safe_filename(course_name),
                     _safe_filename(article_title) + '.html',
                 )
@@ -600,7 +602,7 @@ class JkArticleSpider(scrapy.Spider):
             elif video_id:
                 # 正文已抓但视频 mp4 缺失时，仍补抓视频（增量不会因正文存在而漏掉视频）。
                 mp4_path = os.path.join(
-                    file_dir, _safe_filename(course_name), '视频',
+                    file_dir, VIDEO_DIRNAME, _safe_filename(course_name),
                     _safe_filename(article_title) + '.mp4',
                 )
                 if not os.path.exists(mp4_path):
@@ -612,8 +614,9 @@ class JkArticleSpider(scrapy.Spider):
         meta = response.meta
         article = json.loads(response.text)['data']
 
-        # 构建 item 草稿，正文先填好；评论区分「最新」(sort=0) 和「精选」(sort=1)
-        # 两次请求获取。采用链式（先最新后精选）+ errback 兜底，保证即使某个
+        # 构建 item 草稿，正文先填好；评论区分「最新」和「精选」。
+        # 接口 sort 的真实含义（实测）：sort=0=精选（点赞降序）、sort=1=最新（时间降序）。
+        # 两次请求获取。采用链式 + errback 兜底，保证即使某个
         # 评论请求失败（如 451 限流），正文也一定会落盘，不会整篇丢失。
         item = ArticleItem()
         item['course_id'] = meta['course_id']
@@ -644,7 +647,7 @@ class JkArticleSpider(scrapy.Spider):
                 meta['course_name'], meta['article_title'],
             )
 
-        # 先取「最新」（sort=0），成功后再取「精选」（sort=1）
+        # 先取「精选」（sort=0，点赞降序，官网默认展示），成功后再取「最新」（sort=1，时间降序）
         yield scrapy.Request(
             url=self.comment_url,
             method='POST',
@@ -773,8 +776,9 @@ class JkArticleSpider(scrapy.Spider):
         sort = meta['sort']
         data = json.loads(response.text)['data']
         if sort == 0:
-            item['comments'] = data
-            # 接着请求「精选」（sort=1）
+            # sort=0 = 精选（点赞降序）
+            item['comments_essence'] = data
+            # 接着请求「最新」（sort=1，时间降序）
             Referer = meta['referer']
             yield scrapy.Request(
                 url=self.comment_url,
@@ -786,7 +790,8 @@ class JkArticleSpider(scrapy.Spider):
                 meta={'item': item, 'sort': 1, 'referer': Referer}
             )
         else:
-            item['comments_essence'] = data
+            # sort=1 = 最新（时间降序）
+            item['comments'] = data
             yield item
 
     def parse_comments_err(self, failure):
@@ -796,8 +801,9 @@ class JkArticleSpider(scrapy.Spider):
         sort = meta['sort']
         empty = {'list': [], 'page': {'count': 0, 'more': False}}
         if sort == 0:
-            item['comments'] = empty
-            # 最新失败也继续尝试精选，尽量多存
+            # sort=0 = 精选
+            item['comments_essence'] = empty
+            # 精选失败也继续尝试最新，尽量多存
             Referer = meta['referer']
             yield scrapy.Request(
                 url=self.comment_url,
@@ -809,7 +815,8 @@ class JkArticleSpider(scrapy.Spider):
                 meta={'item': item, 'sort': 1, 'referer': Referer}
             )
         else:
-            item['comments_essence'] = empty
+            # sort=1 = 最新
+            item['comments'] = empty
             yield item
 
     def closed(self, reason):

@@ -7,8 +7,10 @@
 import os
 import re
 import json
+import shutil
 import logging
 import html
+from urllib.parse import unquote
 from datetime import datetime
 
 import requests
@@ -19,6 +21,18 @@ from jikeshijian.items import ArticleItem, CourseItem, VideoItem
 from jikeshijian.vod_helper import download_and_mux, ffmpeg_available
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# 产物目录布局（均相对 FILES_STORE，即 resource/jikeshijian）：
+#   <课程名>.html                  最终阅读器，直接放在根目录（文件名本身即课程标识）
+#   audio/<课程名>/<讲标题>.<ext>   音频
+#   video/<课程名>/<讲标题>.mp4    视频
+#   .work/<课程名>/                爬取期间的中间产物，合成后整个删除
+# 全部用英文目录名，避免中文路径在跨平台/URL 场景下的编码麻烦。
+AUDIO_DIRNAME = 'audio'
+VIDEO_DIRNAME = 'video'
+WORK_DIRNAME = '.work'
 
 
 # ---------------------------------------------------------------------------
@@ -644,14 +658,14 @@ def _render_comments(comments_data, comments_essence=None):
         '  <div class="comments-header">'
         '    <div class="comments-title">全部留言(__TOTAL__)</div>'
         '    <div class="comments-tabs">'
-        '      <span class="tab active" data-tab="latest">最新</span>'
-        '      <span class="tab" data-tab="essence">精选</span>'
+        '      <span class="tab" data-tab="latest">最新</span>'
+        '      <span class="tab active" data-tab="essence">精选</span>'
         '    </div>'
         '  </div>'
-        '  <div class="comment-list" id="cmt-latest">'
+        '  <div class="comment-list" id="cmt-latest" style="display:none;">'
         + latest_html +
         '  </div>'
-        '  <div class="comment-list" id="cmt-essence" style="display:none;">'
+        '  <div class="comment-list" id="cmt-essence">'
         + essence_html +
         '  </div>'
         '</section>'
@@ -847,12 +861,19 @@ body{margin:0;}
 .sb-item.active .n{color:#FF6A00;}
 /* 课程介绍单列一项 */
 .sb-intro .sb-item{padding-left:18px;font-weight:600;}
-.main{flex:1;min-width:0;padding:28px 40px 96px;}
-.panel-nav{max-width:860px;margin:0 auto 16px;display:flex;gap:12px;align-items:center;}
-.panel-nav button{border:1px solid #e5e5e5;background:#fff;color:#333;font-size:13px;
-  padding:7px 16px;border-radius:6px;cursor:pointer;}
-.panel-nav button:hover{border-color:#FF6A00;color:#FF6A00;}
-.panel-nav .pn-pos{margin-left:auto;font-size:13px;color:#999;}
+.main{flex:1;min-width:0;padding:40px 40px 96px;}
+/* 正文两侧的翻页按钮：固定垂直居中，贴在正文区左右边缘（仿极客时间） */
+.page-turn{position:fixed;top:50%;transform:translateY(-50%);z-index:40;
+  width:46px;height:46px;border-radius:50%;border:1px solid rgba(0,0,0,.06);
+  background:rgba(255,255,255,.9);box-shadow:0 2px 12px rgba(0,0,0,.1);
+  color:#9a9a9a;font-size:26px;line-height:1;cursor:pointer;user-select:none;
+  display:flex;align-items:center;justify-content:center;
+  transition:background .15s,color .15s,box-shadow .15s,opacity .15s;}
+.page-turn:hover{background:#fff;color:#FF6A00;box-shadow:0 3px 16px rgba(0,0,0,.16);}
+.page-turn:disabled{opacity:.28;cursor:default;box-shadow:none;}
+.page-turn:disabled:hover{background:rgba(255,255,255,.9);color:#9a9a9a;box-shadow:none;}
+.page-turn.prev{left:336px;}   /* 侧栏 320px + 16px 间距 */
+.page-turn.next{right:24px;}
 .lecture-panel{
   --bg:#fff;--text:#1f2328;--muted:#8a8a8a;--code-bg:#f6f8fa;
   --border:#e5e5e5;--accent:#FF6A00;
@@ -871,15 +892,28 @@ _COURSE_LAYOUT_JS = """<script>
 (function(){
   var items = document.querySelectorAll('.sb-item');
   var panels = document.querySelectorAll('.lecture-panel');
-  var posEl = document.querySelector('.pn-pos');
+  var prevBtn = document.querySelector('.page-turn.prev');
+  var nextBtn = document.querySelector('.page-turn.next');
   var cur = 0;
 
+  function titleOf(i){
+    var t = items[i] ? items[i].querySelector('.t') : null;
+    return t ? t.textContent.trim() : '';
+  }
   function show(idx){
     idx = Math.max(0, Math.min(items.length - 1, idx));
     cur = idx;
     for(var i=0;i<panels.length;i++) panels[i].hidden = (i !== idx);
     for(var j=0;j<items.length;j++) items[j].classList.toggle('active', j === idx);
-    if(posEl) posEl.textContent = (idx + 1) + ' / ' + panels.length;
+    // 侧边翻页按钮：到头置灰，tooltip 显示目标讲标题
+    if(prevBtn){
+      prevBtn.disabled = (idx === 0);
+      prevBtn.title = idx > 0 ? ('上一篇：' + titleOf(idx - 1)) : '已经是第一篇';
+    }
+    if(nextBtn){
+      nextBtn.disabled = (idx === items.length - 1);
+      nextBtn.title = idx < items.length - 1 ? ('下一篇：' + titleOf(idx + 1)) : '已经是最后一篇';
+    }
     if(items[idx]) items[idx].scrollIntoView({block:'nearest'});
     window.scrollTo(0, 0);
   }
@@ -887,10 +921,8 @@ _COURSE_LAYOUT_JS = """<script>
   for(var k=0;k<items.length;k++){
     (function(i){ items[i].addEventListener('click', function(){ show(i); }); })(k);
   }
-  var prev = document.querySelector('.pn-prev');
-  var next = document.querySelector('.pn-next');
-  if(prev) prev.addEventListener('click', function(){ show(cur - 1); });
-  if(next) next.addEventListener('click', function(){ show(cur + 1); });
+  if(prevBtn) prevBtn.addEventListener('click', function(){ show(cur - 1); });
+  if(nextBtn) nextBtn.addEventListener('click', function(){ show(cur + 1); });
 
   // 章节头点击折叠/展开
   var chHds = document.querySelectorAll('.sb-chapter-hd');
@@ -1076,11 +1108,8 @@ def _render_course_reader(course_name, lectures):
         '    <ul class="sb-list">\n' + '\n'.join(sidebar_chunks) + '\n    </ul>\n'
         '  </aside>\n'
         '  <main class="main">\n'
-        '    <div class="panel-nav">\n'
-        '      <button class="pn-prev">‹ 上一讲</button>\n'
-        '      <button class="pn-next">下一讲 ›</button>\n'
-        '      <span class="pn-pos">1 / {}</span>\n'.format(len(lectures)) +
-        '    </div>\n'
+        '    <button class="page-turn prev" type="button" title="上一篇">‹</button>\n'
+        '    <button class="page-turn next" type="button" title="下一篇">›</button>\n'
         + '\n'.join(panels) +
         '\n  </main>\n'
         '</div>\n'
@@ -1134,17 +1163,39 @@ def _extract_intro_content(html_text):
     return _outer_html(content[0]) if content else ''
 
 
-def _finalize_course(course_dir, course_name):
-    """把「课程介绍 + 全部讲」合成一个 <课程名>.html，并删除中间产物。
+def _relocate_media_paths(fragment):
+    """把音频/视频片段里的相对路径，从「中间产物基准」改写成「最终 HTML 基准」。
 
-    中间产物：单讲 HTML、课程介绍.html、articles.json。合成后统一清理，
-    最终只留 <课程名>.html + 音频/ + 视频/。
+    单讲 HTML 位于 <FILES_STORE>/.work/<课程名>/，那里的音视频路径要写成
+    `../../audio/<课程名>/xxx` 才能找到文件；合成后的 <课程名>.html 位于
+    <FILES_STORE>/ 根目录，正确路径是 `audio/<课程名>/xxx`。合成时把片段里
+    的 `../../` 前缀去掉，保证相对路径在最终文档里仍然指向同一个文件。
     """
-    course_dir = os.path.abspath(course_dir)
+    if not fragment:
+        return fragment
+    fragment = (fragment
+                .replace(f'src="../../{AUDIO_DIRNAME}/', f'src="{AUDIO_DIRNAME}/')
+                .replace(f'src="../../{VIDEO_DIRNAME}/', f'src="{VIDEO_DIRNAME}/'))
+    # lxml 序列化 src 时会把非 ASCII 路径百分号编码（如 课程 -> %E8%AF%BE...）。
+    # 解码回原始文件名，使相对路径与磁盘上真实的中文文件名一致。
+    return re.sub(r'src="([^"]+)"',
+                  lambda m: 'src="' + unquote(m.group(1)) + '"',
+                  fragment)
+
+
+def _finalize_course(work_dir, output_dir, course_name):
+    """把「课程介绍 + 全部讲」合成 <FILES_STORE>/<课程名>.html，并删除中间产物。
+
+    work_dir：中间产物目录 <FILES_STORE>/.work/<课程名>/，含单讲 HTML、
+              课程介绍.html、articles.json。合成后整个目录删除。
+    output_dir：最终 HTML 的落盘目录（即 <FILES_STORE> 根目录）。
+    """
+    work_dir = os.path.abspath(work_dir)
+    output_dir = os.path.abspath(output_dir)
 
     # 课程介绍（作为右侧正文第一项，待遇与其它讲一致）
     intro = ''
-    intro_path = os.path.join(course_dir, '课程介绍.html')
+    intro_path = os.path.join(work_dir, '课程介绍.html')
     if os.path.exists(intro_path):
         try:
             with open(intro_path, encoding='utf-8') as f:
@@ -1152,16 +1203,16 @@ def _finalize_course(course_dir, course_name):
         except Exception as exc:  # noqa: BLE001
             logger.error("读取课程介绍失败（%s）：%s", intro_path, exc)
 
-    # 收集各讲（排除课程介绍.html 与最终产物自身）
+    # 收集各讲（中间产物目录里除「课程介绍.html」外都是单讲 HTML）
     html_files = [
-        n for n in os.listdir(course_dir)
-        if n.endswith('.html') and n not in ('课程介绍.html', f'{course_name}.html')
+        n for n in os.listdir(work_dir)
+        if n.endswith('.html') and n != '课程介绍.html'
     ]
     html_files.sort(key=lambda n: _lecture_sort_key(n[:-5]))
 
     lectures = []
     for name in html_files:
-        fpath = os.path.join(course_dir, name)
+        fpath = os.path.join(work_dir, name)
         try:
             with open(fpath, encoding='utf-8') as f:
                 parts = _extract_lecture(f.read())
@@ -1169,6 +1220,10 @@ def _finalize_course(course_dir, course_name):
             logger.error("读取讲 HTML 失败（%s）：%s", fpath, exc)
             continue
         if parts and parts['content']:
+            # 单讲 HTML 的音视频路径以 .work/<课程名>/ 为基准，合成后 HTML
+            # 在 FILES_STORE 根目录，需要把 ../../ 前缀去掉才指向同一文件。
+            parts['audio'] = _relocate_media_paths(parts['audio'])
+            parts['video'] = _relocate_media_paths(parts['video'])
             lectures.append(parts)
 
     if not lectures:
@@ -1185,24 +1240,20 @@ def _finalize_course(course_dir, course_name):
     merged = [intro_item] + lectures
 
     html = _render_course_reader(course_name, merged)
-    out = os.path.join(course_dir, f'{course_name}.html')
+    out = os.path.join(output_dir, f'{course_name}.html')
     with open(out, 'w', encoding='utf-8') as f:
         f.write(html)
     logger.info("课程「%s」已合成 %s.html（课程介绍 + %d 讲）", course_name, course_name, len(lectures))
 
-    # 清理中间产物：单讲 HTML + 课程介绍.html + articles.json
-    for name in os.listdir(course_dir):
-        if name.endswith('.html') and name != f'{course_name}.html':
-            try:
-                os.remove(os.path.join(course_dir, name))
-            except OSError as exc:
-                logger.warning("删除中间产物失败（%s）：%s", name, exc)
-    manifest = os.path.join(course_dir, 'articles.json')
-    if os.path.exists(manifest):
-        try:
-            os.remove(manifest)
-        except OSError as exc:
-            logger.warning("删除 articles.json 失败：%s", exc)
+    # 清理整个中间产物目录（单讲 HTML + 课程介绍.html + articles.json）
+    try:
+        shutil.rmtree(work_dir)
+        # 若 .work 下已无其它课程的中间产物，连空壳一起清掉
+        work_root = os.path.dirname(work_dir)
+        if os.path.isdir(work_root) and not os.listdir(work_root):
+            os.rmdir(work_root)
+    except OSError as exc:
+        logger.warning("删除中间产物目录失败（%s）：%s", work_dir, exc)
 
 
 class CoursePipeline:
@@ -1217,11 +1268,10 @@ class CoursePipeline:
     def process_item(self, item):
         # 判断数据结构
         if isinstance(item, CourseItem):
-            # 创建文件夹以存储课程相关文件
+            # 课程介绍.html 只是中间产物，放进隐藏工作目录，合成后随其它单讲一起删除
             folder_name = _safe_filename(item['course_name'])
-            folder_path = os.path.join(self.file_dir, folder_name)
-            if not os.path.exists(folder_path):
-                os.makedirs(folder_path)
+            folder_path = os.path.join(self.file_dir, WORK_DIRNAME, folder_name)
+            os.makedirs(folder_path, exist_ok=True)
 
             html = _render_html(item['course_name'], item['course_name'],
                                 _render_course_body(item),
@@ -1259,36 +1309,45 @@ class ArticlePipeline:
             course_name = _safe_filename(item['course_name'])
             article_title = _safe_filename(item['article_title'])
 
-            # 先下载音频；成功后拿到相对路径，稍后一起写进网页做成可播放音频条
+            # 先下载音频；成功后拿到相对路径，稍后一起写进网页做成可播放音频条。
+            # 音频落在 <FILES_STORE>/audio/<课程名>/；单讲 HTML 在 .work/<课程名>/，
+            # 所以相对路径要上两级。合成到根目录时会去掉 ../../ 前缀。
             audio_rel = None
             if item['article_audio_url']:
-                audio_dir = os.path.join(self.file_dir, course_name, '音频')
-                if not os.path.exists(audio_dir):
-                    os.makedirs(audio_dir)
+                audio_dir = os.path.join(self.file_dir, AUDIO_DIRNAME, course_name)
+                os.makedirs(audio_dir, exist_ok=True)
                 extension = item['article_audio_url'].split('.')[-1]
                 audio_file = os.path.join(audio_dir, f'{article_title}.{extension}')
-                try:
-                    response = requests.get(item['article_audio_url'], timeout=30)
-                    if response.status_code == 200:
-                        with open(audio_file, 'wb') as af:
-                            af.write(response.content)
-                        audio_rel = f'音频/{article_title}.{extension}'
-                    else:
-                        logger.error(
-                            "Failed to download audio from %s (status %s)",
-                            item['article_audio_url'], response.status_code)
-                except Exception as exc:  # noqa: BLE001 - 下载失败不应中断整条爬虫
-                    logger.error("Failed to download audio from %s: %s",
-                                 item['article_audio_url'], exc)
+                audio_rel = f'../../{AUDIO_DIRNAME}/{course_name}/{article_title}.{extension}'
 
-            # 视频课文章：正文里嵌入 <video> 指向「视频/<标题>.mp4」，mp4 由 VideoItem 异步下载到同一路径
+                # 复用：音频已存在且非空则跳过网络请求（与视频的复用策略一致）。
+                if os.path.exists(audio_file) and os.path.getsize(audio_file) > 0:
+                    logger.info("音频已存在，复用：%s/%s", item['course_name'], item['article_title'])
+                else:
+                    try:
+                        response = requests.get(item['article_audio_url'], timeout=30)
+                        if response.status_code == 200:
+                            with open(audio_file, 'wb') as af:
+                                af.write(response.content)
+                        else:
+                            logger.error(
+                                "Failed to download audio from %s (status %s)",
+                                item['article_audio_url'], response.status_code)
+                            audio_rel = None  # 下载失败则不写入播放器
+                    except Exception as exc:  # noqa: BLE001 - 下载失败不应中断整条爬虫
+                        logger.error("Failed to download audio from %s: %s",
+                                     item['article_audio_url'], exc)
+                        audio_rel = None
+
+            # 视频课文章：正文里嵌入 <video> 指向 video/<课程名>/<标题>.mp4，
+            # mp4 由 VideoItem 异步下载到同一路径；相对基准同上（.work/<课程名>/）。
             video_rel = None
             if item.get('article_video_id'):
-                video_rel = f'视频/{article_title}.mp4'
+                video_rel = f'../../{VIDEO_DIRNAME}/{course_name}/{article_title}.mp4'
 
             # 先写「单讲 HTML」（进度可见 + 断点续爬依据），爬虫结束时再合成并删除
             comments_html = _render_comments(item.get('comments'), item.get('comments_essence'))
-            file_path = os.path.join(self.file_dir, course_name, f'{article_title}.html')
+            file_path = os.path.join(self.file_dir, WORK_DIRNAME, course_name, f'{article_title}.html')
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
             html = _render_html(item['course_name'], item['article_title'],
                                 item['article_content'], audio_rel_path=audio_rel,
@@ -1311,16 +1370,20 @@ class ArticlePipeline:
 
     def _write_manifest(self, course_name):
         """把当前课程的已抓文章 id 写成 articles.json（仅作爬取期间记录）。"""
-        path = os.path.join(self.file_dir, course_name, 'articles.json')
+        path = os.path.join(self.file_dir, WORK_DIRNAME, course_name, 'articles.json')
         os.makedirs(os.path.dirname(path), exist_ok=True)
         ids = sorted(self._course_ids.get(course_name, []))
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(ids, f)
 
     def close_spider(self, spider):
-        """爬虫结束时：把每门课的「课程介绍 + 全部讲」合成 <课程名>.html，并清理中间产物。"""
+        """爬虫结束时：把每门课的「课程介绍 + 全部讲」合成根目录 <课程名>.html，并清理中间产物。"""
         for course_name in sorted(self._courses):
-            _finalize_course(os.path.join(self.file_dir, course_name), course_name)
+            _finalize_course(
+                os.path.join(self.file_dir, WORK_DIRNAME, course_name),
+                self.file_dir,
+                course_name,
+            )
 
     def _process_video(self, item):
         """把 VideoItem 用真实播放器（Chrome）解密抓取并合并为 mp4。
@@ -1341,7 +1404,7 @@ class ArticlePipeline:
         if not item.get('play_auth') and not item.get('m3u8_url'):
             logger.error("【视频未下载】%s/%s 缺少播放凭证", item['course_name'], item['article_title'])
             return
-        video_dir = os.path.join(self.file_dir, course_name, '视频')
+        video_dir = os.path.join(self.file_dir, VIDEO_DIRNAME, course_name)
         os.makedirs(video_dir, exist_ok=True)
         out_mp4 = os.path.join(video_dir, f'{article_title}.mp4')
         if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 0:
