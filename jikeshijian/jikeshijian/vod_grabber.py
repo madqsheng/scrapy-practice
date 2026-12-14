@@ -222,14 +222,15 @@ window.__plog = [];
             state = driver.execute_script(
                 "try{var v=document.querySelector('video');"
                 "return JSON.stringify({d:v.duration,c:v.currentTime,p:v.paused,"
-                "w:v.videoWidth,h:v.videoHeight});}catch(e){return '{}';}")
+                "w:v.videoWidth,h:v.videoHeight,r:v.playbackRate});}catch(e){return '{}';}")
             st = json.loads(state)
             d, c = st.get("d", 0) or 0, st.get("c", 0) or 0
             seen_w = max(seen_w, st.get("w") or 0)
             seen_h = max(seen_h, st.get("h") or 0)
             now = time.time()
             if now - last_report > 20:
-                print(f"  播放进度 {c:.0f}/{d:.0f}s（{seen_w}x{seen_h}）", flush=True)
+                print(f"  播放进度 {c:.0f}/{d:.0f}s（{seen_w}x{seen_h}，"
+                      f"{st.get('r')}x）", flush=True)
                 last_report = now
             if d > 0 and c >= d * 0.95:
                 break

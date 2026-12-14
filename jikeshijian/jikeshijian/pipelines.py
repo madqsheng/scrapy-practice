@@ -18,7 +18,7 @@ import scrapy
 from lxml import html as LH
 
 from jikeshijian.items import ArticleItem, CourseItem, VideoItem
-from jikeshijian.vod_helper import download_and_mux, ffmpeg_available
+from jikeshijian.vod_helper import ffmpeg_available
 
 logger = logging.getLogger(__name__)
 

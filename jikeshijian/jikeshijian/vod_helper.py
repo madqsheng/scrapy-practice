@@ -5,8 +5,10 @@
        -> 返回 play_auth（base64 编码的 JSON，内含 STS 临时凭证 + 区域 + AuthInfo + VideoId）
   2. 从 play_auth 解析 STS 凭证，按阿里云 OpenAPI(RPC) 规范自签名，构造
      GetPlayInfo (GET vod.<region>.aliyuncs.com) 请求
-       -> 返回 m3u8 播放地址 + Plaintext 解密密钥（AliyunVoDEncryption）
-  3. 下载 m3u8 -> 把密钥本地化 -> 由 ffmpeg 解密并合并为 mp4（离线可看）
+       -> 返回 m3u8 播放地址 + 各档位清晰度（LD/SD/HD）+ Plaintext
+  3. m3u8 分片是「AliyunVoDEncryption」私有加密的，不能直接下载解密（原因见
+     文件末尾第 5 节），所以真正的取流交给 vod_grabber：在浏览器里播一遍，
+     于 MSE 的 appendBuffer 处截获播放器解密后的明文，再拼成 mp4。
 
 注意：play_auth / STS 令牌约 4 分钟过期，因此「鉴权 -> 取播放地址 -> 开始下载」
 必须在同一次爬取内连续完成，不能先把地址存下来以后再下。
@@ -349,86 +351,20 @@ def _proxy_dict():
     return proxies or None
 
 
-def download_and_mux(m3u8_url, plaintext, out_mp4, ffmpeg_bin="ffmpeg",
-                     timeout=60, ffmpeg_timeout=3600):
-    """下载 AliyunVoDEncryption 的 m3u8，用 Plaintext 密钥本地化后由 ffmpeg 解密合并为 mp4。
-
-    返回 (ok: bool, msg: str)。
-    - plaintext: GetPlayInfo 返回的 Plaintext 字段（base64 字符串），即内容密钥。
-    - ffmpeg 通过 find_ffmpeg 自动定位（PATH / FFMPEG_BIN / 常见自带目录）；都找不到才报缺。
-    """
-    ffmpeg_real = find_ffmpeg(ffmpeg_bin)
-    if not ffmpeg_real:
-        return False, ("ffmpeg 未找到（PATH 无 ffmpeg，且未在常见目录发现；"
-                       "可用环境变量 FFMPEG_BIN 指定绝对路径，或把 ffmpeg 加入 PATH）")
-
-    import tempfile
-
-    proxies = _proxy_dict()
-    tmpdir = tempfile.mkdtemp(prefix="jk_vod_")
-    try:
-        # 1) 下载 m3u8
-        resp = requests.get(m3u8_url, timeout=timeout, proxies=proxies)
-        if resp.status_code != 200:
-            return False, f"下载 m3u8 失败 status={resp.status_code}"
-        m3u8_text = resp.text
-
-        # 2) 解析 #EXT-X-KEY：AliyunVoDEncryption 的 m3u8 里会带 METHOD=AES-128 与密钥 URI，
-        #    我们把 URI 替换成本地 key.key，并把 Plaintext 解码后写入该文件。
-        key_bytes = base64.b64decode(plaintext)
-        key_path = os.path.join(tmpdir, "key.key")
-        with open(key_path, "wb") as f:
-            f.write(key_bytes)
-
-        local_m3u8 = m3u8_text
-        # 把密钥 URI 指向本地文件（保留原有 IV 等属性）
-        def _replace_key(m):
-            attrs = m.group(2)
-            # 仅替换 URI="..."，保留 METHOD / IV 等
-            attrs = re.sub(r'URI="[^"]*"', f'URI="key.key"', attrs)
-            return f"{m.group(1)}{attrs}"
-
-        local_m3u8 = re.sub(
-            r'(#EXT-X-KEY:)([^\\n]*)',
-            _replace_key,
-            local_m3u8,
-        )
-
-        # 3) 让分片 URL 绝对化（若 m3u8 里是相对路径，基于 m3u8 地址补全）
-        base = m3u8_url.rsplit("/", 1)[0] + "/"
-        lines = []
-        for line in local_m3u8.splitlines():
-            if line and not line.startswith("#") and not line.startswith("http"):
-                line = base + line
-            lines.append(line)
-        local_m3u8 = "\n".join(lines)
-        local_m3u8_path = os.path.join(tmpdir, "index.m3u8")
-        with open(local_m3u8_path, "w", encoding="utf-8") as f:
-            f.write(local_m3u8)
-
-        # 4) ffmpeg 解密合并（-c copy 不重编码，速度快；-allowed_extensions ALL 允许 key.key）
-        ffmpeg_cmd = [
-            ffmpeg_real, "-allowed_extensions", "ALL",
-            "-i", local_m3u8_path,
-            "-c", "copy", "-y", out_mp4,
-        ]
-        env = dict(os.environ)
-        px = _proxy_dict()
-        if px:
-            # ffmpeg 用第一个代理（http/https 都可以访问 CDN）
-            proxy_url = px.get("https") or px.get("http")
-            if proxy_url:
-                env["HTTP_PROXY"] = proxy_url
-                env["HTTPS_PROXY"] = proxy_url
-        proc = subprocess.run(
-            ffmpeg_cmd, capture_output=True, text=True, env=env, timeout=ffmpeg_timeout
-        )
-        if proc.returncode != 0:
-            return False, f"ffmpeg 失败: {proc.stderr[-500:]}"
-        if not os.path.exists(out_mp4) or os.path.getsize(out_mp4) == 0:
-            return False, "ffmpeg 未产出有效 mp4"
-        return True, out_mp4
-    except Exception as exc:  # noqa: BLE001
-        return False, f"下载/合并异常: {exc}"
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+# --------------------------------------------------------------------------- #
+# 5. 为什么不做「直接下载 m3u8 分片」
+# --------------------------------------------------------------------------- #
+# 2026-12 实测结论（「Agent Skill 重构传统 SOP」，第 3 讲）：
+#   - GetPlayInfo 三个档位都是 Format=m3u8 + Encrypt=1 +
+#     EncryptType=AliyunVoDEncryption，没有未加密的 mp4 直链；
+#   - 分片文件的 TS 头（0x47 / PID / PMT）是明文，看起来像没加密，
+#     但取出 ES 后：视频 PID 里 1.5MB 数据找不到一个 00 00 01（AnnexB 起始码），
+#     音频 PID 里也没有 ADTS 的 FF F?；ffmpeg 连 -an 只拷视频都写不出 mp4 头
+#     （sample rate not set / incorrect codec parameters）——说明音视频 ES 被
+#     整体加密，只有 TS 封装层没加密；
+#   - Plaintext（base64 -> 32 字节）不是能直接用的 AES 密钥：
+#     试过 AES-128/256 × CBC/CTR/CFB/OFB 共 21 种组合，都解不出起始码；
+#     它和 Rand 一起喂给阿里私有播放器（encryptType=1）由 JS 内部解密，
+#     不属于标准 HLS AES-128，硬啃等于逆向播放器混淆代码。
+# 结论：视频只能按「浏览器里播一遍、在 MSE appendBuffer 处截获明文」的方式拿，
+# 相关实现见 vod_grabber.py。改这里的下载逻辑之前，先看上面这几条。
