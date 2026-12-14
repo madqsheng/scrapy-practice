@@ -18,10 +18,46 @@ from jikeshijian.pipelines import _safe_filename, VIDEO_DIRNAME, WORK_DIRNAME
 # learn/product + product_list 运行时解析。
 _INDEX_PATH = Path(__file__).resolve().parent.parent / 'course_index.json'
 
+# 课程分类表（与 course_index.json 同目录、同结构，只把 id 换成分类）。
+# 纯参考信息，爬虫任何流程都不读它——即使被删掉、写坏，也完全不影响抓取。
+_MEDIA_PATH = Path(__file__).resolve().parent.parent / 'course_media.json'
+
 # 课程名比对时忽略的字符：半角/全角/不换行空格等所有空白。
 # 从网页复制课名常多出或漏掉空格（「MySQL 实战 45 讲」vs 索引「MySQL实战45讲」），
 # 直接等值比较会静默跳过，所以索引匹配隔着一层「去空白」的兜底。
 _WS_RE = re.compile(r'[\s\u3000\u00a0]+')
+
+# product_list 里 type 代号 → 分类（只在 is_video / is_audio 都没给时兜底）
+_MEDIA_BY_TYPE = {'p35': 'video', 'p29': 'audio'}
+
+
+def _is_true(value):
+    """把接口里可能出现的 true/1/"true" 统一判成布尔真。"""
+    return value is True or value == 1 or str(value).strip().lower() == 'true'
+
+
+def _classify_media(product):
+    """按 product_list 返回的字段判断课程类型：video / audio / text。
+
+    实测字段对应（67 门课逐一对过，无例外）：
+      is_video=True  -> 视频课（type=c3, product_form=2, column_type=3）
+      is_audio=True  -> 音频课（type=c1, product_form=1）
+      type=p35       -> 视频（公开课）；type=p29 -> 音频（公开课）
+      两者皆否、type=q/u27 -> 纯图文
+
+    注意：这是「课程级」标记，仅供查看/预估；一门课里个别讲仍可能不同，
+    真正的视频判断在抓取时按每讲的 video_id 做（见 parse_course）。
+    """
+    if _is_true(product.get('is_video')):
+        return 'video'
+    if _is_true(product.get('is_audio')):
+        return 'audio'
+    form = product.get('product_form')
+    if form == 2:
+        return 'video'
+    if form == 1:
+        return 'audio'
+    return _MEDIA_BY_TYPE.get(str(product.get('type') or '').strip(), 'text')
 
 
 def _course_html_path(file_dir, course_name):
@@ -254,12 +290,14 @@ class JkArticleSpider(scrapy.Spider):
     #   —— 这是浏览器真实规律（prev 是页索引，不是数量偏移）。边存，带节流防限流。
     def _start_rebuild_index(self):
         self._idx_by_title = {}
+        # 课程名 -> 分类（video/audio/text），与 _idx_by_title 同源、同步落盘
+        self._idx_media = {}
         self._idx_prev = 0
         self._idx_consec_empty = 0
         self._idx_pages = 0
         self.logger.info(
             "【重建索引】模式启动：product_type=0, pvip=0, size=20, prev 页索引步进；"
-            "目标写入 %s", _INDEX_PATH
+            "目标写入 %s（另附分类表 %s）", _INDEX_PATH, _MEDIA_PATH.name
         )
         return self._make_rebuild_request(0)
 
@@ -298,6 +336,8 @@ class JkArticleSpider(scrapy.Spider):
             if key not in self._idx_by_title:
                 self._idx_by_title[key] = tid
                 new += 1
+            # 分类表：与 id 表同源，一次遍历顺手记下，不发额外请求
+            self._idx_media[key] = _classify_media(p)
         self._idx_pages += 1
         more = (payload.get('page') or {}).get('more')
         self.logger.info(
@@ -332,6 +372,22 @@ class JkArticleSpider(scrapy.Spider):
             "by_title": self._idx_by_title,
         }
         with open(_INDEX_PATH, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        self._write_media()
+
+    def _write_media(self):
+        """写课程分类表 course_media.json。
+
+        结构与 course_index.json 完全同构，只把 by_title 的值从「课程 id」换成
+        「分类」：video / audio / text。与索引一起、每页落盘一次，所以中途中断
+        也留得下已翻页的部分结果。爬虫任何流程都不读这个文件。
+        """
+        data = {
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "total": len(self._idx_media),
+            "by_title": self._idx_media,
+        }
+        with open(_MEDIA_PATH, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
     def _get_wanted(self):
@@ -1129,9 +1185,19 @@ class JkArticleSpider(scrapy.Spider):
     def closed(self, reason):
         """爬虫结束时：打印增量汇总；并按结果保留/删除中断记录。"""
         if self.rebuild_index:
+            media = getattr(self, '_idx_media', {})
+            counts = {}
+            for v in media.values():
+                counts[v] = counts.get(v, 0) + 1
             self.logger.info(
                 "【重建索引】完成：共写入 %d 门课程名↔id 映射到 %s",
                 len(getattr(self, '_idx_by_title', {})), _INDEX_PATH,
+            )
+            self.logger.info(
+                "【重建索引】分类表：%d 门写入 %s（视频 %d / 音频 %d / 图文 %d / 其它 %d）",
+                len(media), _MEDIA_PATH,
+                counts.get('video', 0), counts.get('audio', 0), counts.get('text', 0),
+                len(media) - counts.get('video', 0) - counts.get('audio', 0) - counts.get('text', 0),
             )
             return
         mode = "强制全量重爬" if self.force else "增量（跳过已存）"
