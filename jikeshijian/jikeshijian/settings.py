@@ -105,7 +105,7 @@ DOWNLOADER_MIDDLEWARES = {
     'jikeshijian.middlewares.RateLimitGuardMiddleware': 560,
 }
 
-MY_COOKIE = 'acw_tc=276077c017972142490271937e588b8e5b962954aa5d4577f8cd25af6a2c46; gksskpitn=c1d723b3-83c1-4a38-bc1b-a322d7b9084b; Hm_lvt_022f847c4e3acd44d4a2481d9187f1e6=1797214249; HMACCOUNT=7BF93A1E450D4A06; Hm_lvt_59c4ff31a9ee6263811b23eb921a5083=1797214249; LF_ID=a465e6c-f20ee04-cf32a72-ff4bd91; GCID=2cd939f-cf4b9c6-9251212-e1bbb03; _c_WBKFRo=cExc6zRtY4oHyoNSXOhmUH1taKg28IxanwppbmaT; _nb_ioWEgULi=; gk_process_ev={%22count%22:2%2C%22utime%22:1797214262945%2C%22referrer%22:%22https://time.geekbang.org/%22%2C%22target%22:%22page_geektime_login%22%2C%22referrerTarget%22:%22page_geektime_login%22}; tfstk=gnLI3KVfVJ2C8WhKeJlZcg7ws9b5FfuqV71JiQUUwwQdPT9JIkSPUQe7PKJnZXAy8h9WNKXdzw8EP3_H7HzPLvbWwK7S3xuquBAhPaHq3FiBBKbhNuFdy8rtWs759rxVhEOhraHwSiKWiBvdjTDdJah1W_C5eaBR9fwOTOUdwyC8Bf1lBaed9kEtWs54ykpRyfOOI_QReLIK1CBGwaB-Zae1aD1JOVczENs7mnRdCzUJJ4jPhWBGss81OM6AXOaJTF1CAtdBul0M61Lw5iSaaAb9ihJd1ZgavZd62KtvEmrGRQKpEG9nIl6wXeAReMN8RCO1NiQRf7UJ1wXGXF_xkR1MXB-J-pN7y6Yeug6cfbUl4NLVDnpQZjAOJ_plmUk0-9dJiExVlVrdkCtJh3srfrWjnMZ71i451tls1uqlPJH8T8V_m7Sds63q1fw_qMCG1tls1RZlv1fp0fG_Cuf..; GRID=2cd939f-cf4b9c6-9251212-e1bbb03; GCESS=BggBAwoEAAAAAAEIbT4UAAAAAAAFBAAAAAAEBACNJwAJAQEHBFFoersDBEBQH2sNAQELAgYADAEBAgRAUB9rBgT2sNkn; __tea_cache_tokens_20000743={%22web_id%22:%227718976427655168262%22%2C%22user_unique_id%22:%221326701%22%2C%22timestamp%22:1797215854383%2C%22_type_%22:%22default%22}; Hm_lpvt_59c4ff31a9ee6263811b23eb921a5083=1797215854; Hm_lpvt_022f847c4e3acd44d4a2481d9187f1e6=1797215855; SERVERID=1fa1f330efedec1559b3abbcb6e30f50|1797215855|1797214249; ssxmod_itna=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFT8D0rTxt_QAqDsVexiNDAZ40iDCbnLxDoAuiq480jioBo_97GGRxPWf2GP2=KGe=8uAvAUzMMNFlIzO_D0aDmKDUZ0YwDiiTx0rD0eDPxDYDGRWD7PDoxDrkUYDjiEIz43pt84DKx0kDY5DwO4pDYPDWxDFWF04eiOvHbDDBri2eCwiDmRXeSfo04D1NnO5W4G1fD0H8m6XDDv9CT0A1t15owmwjR3DvxDkuUEh03upp/g_oHICFQGY8OxGY4=Am5QxGjG4lGeWKYQDtAhPQhwQG5lG9QxXQ4RAPt34DDcVeEFlwDaHMG5pm5ZehDMyCGoGziKtTkD4NnhtBrK/hiniHtbeHi4R0HeEPFGYer_mut3iFbW4vwYlv5TSdlAFn_Ci4b/vb_EDD; ssxmod_itna2=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFT8D0rTxt_QY4DW_YY8OTvQOtr5XQVefE2xACoYD'
+MY_COOKIE = 'gksskpitn=c1d723b3-83c1-4a38-bc1b-a322d7b9084b; Hm_lvt_022f847c4e3acd44d4a2481d9187f1e6=1797214249; HMACCOUNT=7BF93A1E450D4A06; Hm_lvt_59c4ff31a9ee6263811b23eb921a5083=1797214249; LF_ID=a465e6c-f20ee04-cf32a72-ff4bd91; GCID=2cd939f-cf4b9c6-9251212-e1bbb03; _c_WBKFRo=cExc6zRtY4oHyoNSXOhmUH1taKg28IxanwppbmaT; _nb_ioWEgULi=; GRID=2cd939f-cf4b9c6-9251212-e1bbb03; acw_tc=3ccdc17617972434222487636ec8ef4021d767b362f624a28996d75fa116b2; gk_process_ev={%22count%22:1%2C%22utime%22:1797244064526%2C%22referrer%22:%22https://time.geekbang.org/search?q=%25E5%25A4%259A%2520Agent%2520%25E8%25AE%25BE%25E8%25AE%25A1%25E4%25B8%258E%25E5%25B7%25A5%25E7%25A8%258B%25E5%258C%2596%25E5%25AE%259E%25E6%2588%2598%25E8%25AF%25BE&from=%25E8%2587%25AA%25E5%25AE%259A%25E4%25B9%2589%22%2C%22target%22:%22page_geektime_login%22}; tfstk=g0SK3L0Ae5VHrxr_MD4MkLTelxwgIPXeW6WjqQAnP1COZ_SHtpXkFNCfMwx3zy7-wCCwE6xCZ_hRt1fJzJRkNQClFw2gmoXFL3-7nSq0mbwc85fJdLgB189vp4wMRIPpE5x7iSqMlwBd43t39SwA6OOweD9BV_9s5CJxP3OBPfg6hCOWV_OW5O9kHpMIA3wOCCJWVQ1WVRK6_LtWN_tSwpwp_v9K2_JpwhUgk3oSVGpp5PXH1r1FbpLpG9sKV0M2pedfdCNUhFKB5T8R4YoJP9_VaK1IOSYFFNC9p3EiRn6OPspNAocpQwX1nC6xhm6XvNK1AZHSVOKpTUjWRXF9GMW10hTgc-B1b6XFXTD7VdfD19SB2ow2vHOBXdSu_DOR5asH83lQieW5W1ppcgS1miH9yjAvE2wTB4uyRdRjeQM_eYL6Sdd0degrzUvwBI2TB4uyRdJ9iJiIz48kQ; GCESS=BgwBAQMEqMQfawsCBgABCG0.FAAAAAAABgT2sNknBQQAAAAACQEBBAQAjScADQEBCAEDBwTS7OfMAgSoxB9rCgQAAAAA; Hm_lpvt_59c4ff31a9ee6263811b23eb921a5083=1797244116; Hm_lpvt_022f847c4e3acd44d4a2481d9187f1e6=1797244116; __tea_cache_tokens_20000743={%22web_id%22:%227718976427655168262%22%2C%22user_unique_id%22:%221326701%22%2C%22timestamp%22:1797244116419%2C%22_type_%22:%22default%22}; SERVERID=3431a294a18c59fc8f5805662e2bd51e|1797244118|1797233035; ssxmod_itna=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFqq1nDDvo4POi5D/IAreDZDG9dDqx0orXKYmGtq=YAxu_p_vY8wx4dVEIExdmkQYE8cAkutgZpNFDX/O_D0aDmKDUZ0YwDiiax0rD0eDPxDYDGbaD7PDoxDrkUYDjiEIz43pt84DKx0kDY5DwO4pDYPDWxDFWF04eiOvHbDDBri2eCwi8Di3VbALIDdDnZiv1ioD9E4DsEh9/4DCky=xw9oc1ACbtR3LDCKDj=MIK4LQHFSvdflOugwYCOxwAx/WmPWG5mGuDhx0x=jGoGmxlG5AxqQx0Q4u0P=34DDcVDoHlwrFvM_5pIHZehrj0qAudxnqRi8fAiBhtnxNR0NS0HzGOCB4biK4qY604ehYbnC9rx9b_QY1e2D0EY245g4HITbbRVF4QPD; ssxmod_itna2=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFqq1nDDvo4POieDAerieTvNk9C_tzO/cExh5WpKpED'
 MY_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36'
 MY_REFERER = 'https://time.geekbang.org/'
 
@@ -134,7 +134,8 @@ MY_PRODUCT_DATA = {
 # - 为空列表时，回退到命令行的 -a limit= / 全部 模式；也可用 -a courses="A,B" 临时指定。
 # 优先级：-a courses  >  -a limit  >  MY_COURSES  >  全部。
 #
-# 下面 49 门是「真正要下的」清单（2026-12-14 更新）。标题已按 course_index.json
+# 下面 53 门是「真正要下的」清单（2026-12-14 更新）。其中 7 门视频课统一排在末尾
+# （见列表最后一组），纯音频课 46 门在前，按书写顺序爬。标题已按 course_index.json
 # 校正为规范写法——所以会出现「MySQL实战45讲」「从0开始学架构」这种和网页复制版
 # 空格不一致的情况，那是索引里的原名，不是笔误。爬虫比对课名时也会忽略空格差异
 # （见 jk_article._resolve_offline 的 by_norm 兜底），两边写哪种都能匹配上。
@@ -150,7 +151,6 @@ MY_COURSES = [
     "智能语音 Agent 开发实战",
     "Agent 安全工程化实战",
     "Claude Code 工程化实战",
-    "ChatGPT和预训练模型实战课",
     "LangChain实战课",
     "AI大模型系统实战",
     "AI 原生开发工作流实战",
@@ -173,17 +173,14 @@ MY_COURSES = [
     "生产级 Agent 排雷实战",
     "生产级 Agent 框架设计与实现",
     "Codex 与 LLM 量化交易实战课",
-    "Agent Skill 重构传统 SOP",
-    "大模型微调实践课",
     "具身智能从原理到真机实战",
-    "AI 产品力实战课",
 
     # —— 通识 / 基础 ——
     "AI技术内参",
     "人工智能基础课",
     "AI大模型之美",
 
-    # —— 后端 / 架构 / 算法 ——
+    # —— 后端 / 架构 ——
     "MySQL实战45讲",
     "左耳听风",
     "从0开始学架构",
@@ -192,10 +189,8 @@ MY_COURSES = [
     "趣谈网络协议",
     "郭东白的架构课",
     "深入剖析Kubernetes",
-    "算法面试通关40讲",
 
     # —— 商业 / 职业成长 / 表达 ——
-    "出海实战课",
     "AI 时代程序员职业发展必修课",
     "如何成为学习高手",
     "讲好故事",
@@ -207,6 +202,17 @@ MY_COURSES = [
     "人人都用得上的写作课",
     "手把手教你玩音乐",
     "手机摄影",
+
+    # —— 视频课：全部放到名单末尾 ——
+    # 视频课要走 vod_grabber 起 Chrome 抓 m3u8 再合流，单门耗时远高于音频课，
+    # 且偶发播放器卡住/失败。放最后，让纯音频课先把大头跑完，视频课不挡道。
+    # 分类依据 jikeshijian/course_media.json 的 by_title（is_video 标记）。
+    "ChatGPT和预训练模型实战课",
+    "Agent Skill 重构传统 SOP",
+    "大模型微调实践课",
+    "AI 产品力实战课",
+    "算法面试通关40讲",
+    "出海实战课",
     "给程序员的写作课",
 ]
 

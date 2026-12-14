@@ -366,6 +366,15 @@ class JkArticleSpider(scrapy.Spider):
         self._write_index()
 
     def _write_index(self):
+        # 空表绝不落盘：请求在首页就失败时 errback 会调到这里，若拿空表覆盖，
+        # 会把原本完整的索引整个抹掉（实测过一次：限流导致 total 变 0）。
+        # 宁可保留旧文件，也不写空——写空等于把索引删了。
+        if not self._idx_by_title:
+            self.logger.warning(
+                "【重建索引】本次没拿到任何课程，跳过写盘，保留原有 %s 与 %s",
+                _INDEX_PATH.name, _MEDIA_PATH.name,
+            )
+            return
         data = {
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "total": len(self._idx_by_title),
