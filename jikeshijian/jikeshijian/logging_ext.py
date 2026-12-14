@@ -53,6 +53,10 @@ class SpiderLogFileExtension:
         # 确保根日志器不高于文件级别，否则记录可能在到达本 handler 前被过滤
         if root.level in (logging.WARNING, logging.NOTSET, 0):
             root.setLevel(logging.DEBUG)
+        # Selenium / urllib3 在 DEBUG 下会把每条 WebDriver 命令、每个 HTTP 往返都打出来，
+        # 视频下载阶段（每条命令一次 POST）足以把真正的爬虫日志冲掉，压到 WARNING。
+        for noisy in ("selenium", "urllib3", "urllib3.connectionpool"):
+            logging.getLogger(noisy).setLevel(logging.WARNING)
         root.addHandler(handler)
         self._handler = handler
 

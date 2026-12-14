@@ -37,6 +37,10 @@ class ArticleItem(scrapy.Item):
     comments = scrapy.Field()           # /serv/v4/comment/list 评论（最新=时间降序，sort=1）
     comments_essence = scrapy.Field()   # 同一接口评论（精选=点赞降序，sort=0，官网默认）
     article_video_id = scrapy.Field()   # 视频课文章的 video_id（文本/音频课为空）
+    # 视频字幕（仅视频课有）：/serv/v1/article 的 subtitles 字段，
+    # 每项 {url, lang, name, format}，url 指向可匿名下载的 .vtt
+    article_subtitles = scrapy.Field()
+    article_show_subtitle = scrapy.Field()  # 官网默认是否开字幕（show_subtitle）
 
 # 视频数据结构：由 spider 调 video_play_auth + GetPlayInfo 取得播放地址后，
 # 交给 ArticlePipeline 用真实播放器（Chrome）解密抓取并合并为 mp4（离线可看）。
@@ -47,3 +51,9 @@ class VideoItem(scrapy.Item):
     m3u8_url = scrapy.Field()           # GetPlayInfo 返回的 m3u8 播放地址（备用）
     play_auth = scrapy.Field()          # video_play_auth 返回的 play_auth（base64 JSON）
     plaintext = scrapy.Field()          # GetPlayInfo 返回的 Plaintext（保留备用）
+    # 清晰度：从 GetPlayInfo 的 PlayInfoList 里挑最高的一路（LD/SD/HD/OD…），
+    # 交给 grabber 强制播放该清晰度，避免播放器按网速自动降到 540p。
+    definition = scrapy.Field()
+    video_width = scrapy.Field()
+    video_height = scrapy.Field()
+    video_size = scrapy.Field()         # 该清晰度的字节数（参考值）

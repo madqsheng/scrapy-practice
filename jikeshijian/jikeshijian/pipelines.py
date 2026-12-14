@@ -109,21 +109,31 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .audio-meta .au-field + .au-field::before{content:'·'; color:var(--muted); opacity:.5; margin-right:9px;}
   .audio-meta .au-label{color:var(--muted); font-size:12px;}
   .audio-meta .au-val{font-size:13px; font-weight:600; color:var(--text);}
-  .audio .rate-wrap{margin-left:auto; position:relative;}
-  .audio .rate-btn{font-size:12px; padding:4px 10px; min-width:48px; border:1px solid var(--border);
+  /* 倍速菜单：音频条与视频条共用（.rate-wrap 同时出现在 .audio / .video 里） */
+  .rate-wrap{margin-left:auto; position:relative;}
+  .rate-btn{font-size:12px; padding:4px 10px; min-width:48px; border:1px solid var(--border);
     border-radius:6px; background:var(--bg); color:var(--accent); cursor:pointer;}
-  .audio .rate-btn:hover{border-color:var(--accent);}
-  .audio .rate-menu{display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:50;
+  .rate-btn:hover{border-color:var(--accent);}
+  .rate-menu{display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:50;
     min-width:82px; background:var(--bg); border:1px solid var(--border);
     border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.16); overflow:hidden;}
-  .audio .rate-menu.open{display:block;}
-  .audio .rate-menu button{display:block; width:100%; text-align:left; padding:7px 12px;
+  .rate-menu.open{display:block;}
+  .rate-menu button{display:block; width:100%; text-align:left; padding:7px 12px;
     font-size:13px; border:none; background:transparent; color:var(--text); cursor:pointer;}
-  .audio .rate-menu button:hover{background:var(--code-bg);}
-  .audio .rate-menu button.active{color:var(--accent); font-weight:600;}
+  .rate-menu button:hover{background:var(--code-bg);}
+  .rate-menu button.active{color:var(--accent); font-weight:600;}
   .video{margin:0 0 28px; padding:14px 0; border-bottom:1px solid var(--border);}
   .video h3{font-size:14px; color:var(--muted); margin:0 0 10px; font-weight:600;}
-  .video video{width:100%; background:#000;}
+  .video video{width:100%; background:#000; display:block; border-radius:8px;}
+  /* 视频底部工具条：字幕开关 + 倍速 */
+  .video .vbar{display:flex; align-items:center; gap:10px; margin-top:10px;}
+  .video .vsub-btn{font-size:12px; padding:4px 10px; border:1px solid var(--border);
+    border-radius:6px; background:var(--bg); color:var(--accent); cursor:pointer;}
+  .video .vsub-btn:hover{border-color:var(--accent);}
+  .video .vsub-btn.off{color:var(--muted);}
+  .video .vsub-btn.off:hover{color:var(--accent);}
+  /* 原生字幕样式（Chrome/Safari/Edge 支持 ::cue；全屏时也能显示） */
+  video::cue{background:rgba(0,0,0,.62); color:#fff; font-family:inherit;}
   /* 代码块增强：容器 + 头部栏（语言 + 复制） */
   .codebox{border:1px solid var(--border); border-radius:8px; overflow:hidden; margin:1.5em 0; background:var(--code-bg);}
   .codebar{display:flex; justify-content:space-between; align-items:center; padding:6px 12px;
@@ -423,28 +433,28 @@ __COMMENTS__
   // 封面图在画廊第一位，其次是正文图片（阅读顺序）
   var imgs=document.querySelectorAll('.cover img, .content img');
   for(var j=0;j<imgs.length;j++) enhanceImg(imgs[j]);
-  // 音频倍速：点当前倍速按钮展开菜单，选一项后设置对应 audio 的 playbackRate
-  var rateBtns = document.querySelectorAll('.audio .rate-btn');
+  // 倍速：点当前倍速按钮展开菜单，选一项后设置同一条里的 audio / video 的 playbackRate
+  var rateBtns = document.querySelectorAll('.rate-btn');
   for(var rb=0; rb<rateBtns.length; rb++){
     rateBtns[rb].addEventListener('click', function(e){
       e.stopPropagation();
       var box = this.parentNode;                 // .rate-wrap
       var menu = box.querySelector('.rate-menu');
       var willOpen = !menu.classList.contains('open');
-      // 先关掉所有菜单（合成阅读器一页有多篇音频）
-      var allMenu = document.querySelectorAll('.audio .rate-menu');
+      // 先关掉所有菜单（合成阅读器一页有多篇音视频）
+      var allMenu = document.querySelectorAll('.rate-menu');
       for(var m=0;m<allMenu.length;m++) allMenu[m].classList.remove('open');
       if(willOpen) menu.classList.add('open');
     });
   }
-  var rateItems = document.querySelectorAll('.audio .rate-menu button');
+  var rateItems = document.querySelectorAll('.rate-menu button');
   for(var ri=0; ri<rateItems.length; ri++){
     rateItems[ri].addEventListener('click', function(e){
       e.stopPropagation();
       var rate = this.getAttribute('data-rate');
-      var box = this.closest('.audio');
-      var au = box ? box.querySelector('audio') : null;
-      if(au){ try{ au.playbackRate = parseFloat(rate); }catch(err){} }
+      var box = this.closest('.audio, .video');
+      var media = box ? box.querySelector('audio, video') : null;
+      if(media){ try{ media.playbackRate = parseFloat(rate); }catch(err){} }
       var menu = this.parentNode;
       var items = menu.querySelectorAll('button');
       for(var k=0;k<items.length;k++) items[k].classList.remove('active');
@@ -456,9 +466,67 @@ __COMMENTS__
     });
   }
   document.addEventListener('click', function(){
-    var ms = document.querySelectorAll('.audio .rate-menu.open');
+    var ms = document.querySelectorAll('.rate-menu.open');
     for(var q=0;q<ms.length;q++) ms[q].classList.remove('open');
   });
+  // 视频字幕：字幕内容以 JSON 内嵌在 .vsub-data 里（离线、file:// 打开也能用）。
+  // 运行时拼成 WebVTT 文本走 Blob URL 挂到 <video> 上——这样是浏览器原生字幕轨，
+  // 全屏时也能显示，且能用 ::cue 改样式；按钮在多语言之间循环切换（关 -> 中 -> 英 -> 关）。
+  function vttTime(sec){
+    var h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = sec%60;
+    function p(n,w){ n = String(n); while(n.length < (w||2)) n = '0'+n; return n; }
+    return p(h)+':'+p(m)+':'+(s<10?'0':'')+s.toFixed(3);
+  }
+  var vboxes = document.querySelectorAll('.video');
+  for(var vi=0; vi<vboxes.length; vi++){
+    (function(box){
+      var v = box.querySelector('video');
+      var data = box.querySelector('.vsub-data');
+      var btn = box.querySelector('.vsub-btn');
+      if(!v || !data) return;
+      var payload = null;
+      try{ payload = JSON.parse(data.textContent || '{}'); }catch(e){ payload = null; }
+      var tracks = (payload && payload.tracks) || [];
+      if(!tracks.length) return;
+      var els = [];
+      for(var ti=0; ti<tracks.length; ti++){
+        var t = tracks[ti], lines = ['WEBVTT', ''];
+        for(var ci=0; ci<t.cues.length; ci++){
+          var cue = t.cues[ci];
+          lines.push(ci+1);
+          lines.push(vttTime(cue[0]) + ' --> ' + vttTime(cue[1]));
+          lines.push(cue[2]);
+          lines.push('');
+        }
+        var tr = document.createElement('track');
+        tr.kind = 'subtitles';
+        tr.label = t.label || ('字幕' + (ti+1));
+        tr.srclang = t.lang || 'zh';
+        tr.src = URL.createObjectURL(new Blob([lines.join(String.fromCharCode(10))],
+                                              {type:'text/vtt'}));
+        v.appendChild(tr);
+        els.push(tr);
+      }
+      var cur = (payload && payload.default_on) ? 1 : 0;   // 0=关；i=显示第 i 条字幕轨
+      function apply(){
+        for(var i=0;i<v.textTracks.length;i++){
+          try{ v.textTracks[i].mode = (cur === i+1) ? 'showing' : 'hidden'; }catch(e){}
+        }
+        if(btn){
+          var label = cur > 0 ? (tracks[cur-1].short || tracks[cur-1].label || ('字幕' + cur)) : '关';
+          btn.textContent = '字幕 ' + label;
+          btn.classList.toggle('off', cur === 0);
+        }
+      }
+      if(btn){
+        btn.addEventListener('click', function(){
+          cur = (cur + 1) % (tracks.length + 1);
+          apply();
+        });
+      }
+      apply();
+    })(vboxes[vi]);
+  }
   // 同一页只允许一个音视频在播：任一媒体开始播放时，暂停其它的。
   // （合成阅读器里一页含几十讲的音频，不互斥就会出现两篇同时出声。）
   document.addEventListener('play', function(e){
@@ -762,9 +830,103 @@ def _fmt_audio_size(size_bytes):
     return f'{n / 1024:.0f} KB'
 
 
+_VTT_TS_RE = re.compile(
+    r'((?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3})')
+
+
+def _vtt_seconds(stamp):
+    """把 VTT 时间戳（[HH:]MM:SS.mmm）转成秒。"""
+    stamp = stamp.replace(',', '.')
+    parts = stamp.split(':')
+    sec = 0.0
+    for p in parts:
+        sec = sec * 60 + float(p)
+    return sec
+
+
+def _parse_vtt(text):
+    """把 WebVTT 解析成 [[start, end, text], ...]（秒 / 秒 / 纯文本）。"""
+    cues = []
+    for block in re.split(r'\r?\n\s*\r?\n', text or ''):
+        lines = [ln for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        idx = next((i for i, ln in enumerate(lines) if '-->' in ln), None)
+        if idx is None:
+            continue
+        m = _VTT_TS_RE.search(lines[idx])
+        if not m:
+            continue
+        start, end = _vtt_seconds(m.group(1)), _vtt_seconds(m.group(2))
+        body = ' '.join(lines[idx + 1:]).strip()
+        body = re.sub(r'<[^>]+>', '', body)          # 去掉 <c>/<i>/<v> 等内联标签
+        body = html.unescape(body).replace('\u200b', '').strip()
+        if body and end > start:
+            cues.append([round(start, 3), round(end, 3), body])
+    return cues
+
+
+def _sub_label(sub):
+    """给一条字幕轨起个短名字：cn/zh -> 中文，en -> EN，其余用接口给的 name。"""
+    lang = (sub.get('lang') or '').lower()
+    if lang.startswith(('cn', 'zh', 'chi')):
+        return '中文', '中'
+    if lang.startswith(('en', 'eng')):
+        return 'EN', 'EN'
+    name = os.path.splitext(sub.get('name') or '')[0].strip()
+    return (name or '字幕'), (name or '字幕')[:4]
+
+
+def _render_video_block(video_rel_path, subtitles=None, default_on=True):
+    """视频块：<video> + 工具条（字幕开关 / 倍速）+ 内嵌字幕数据。
+
+    字幕不写成 <track src="xxx.vtt">：本地双击 HTML 是 file:// 协议，浏览器会以
+    跨源为由拒绝加载同目录的 .vtt，字幕会静默失效。改成把 cue 数据内嵌进页面，
+    运行时用 Blob URL 生成字幕轨，file:// 下同样可用（全屏也能显示）。
+    """
+    rates = ['0.75', '1', '1.25', '1.5', '2']
+    rate_menu = ''.join(
+        f'<button type="button" data-rate="{r}"'
+        f'{" class=\"active\"" if r == "1" else ""}>{r}x</button>' for r in rates)
+    tracks_payload = []
+    for sub in (subtitles or []):
+        cues = sub.get('cues') or []
+        if not cues:
+            continue
+        label, short = _sub_label(sub)
+        tracks_payload.append({'label': label, 'short': short,
+                               'lang': sub.get('lang') or 'zh', 'cues': cues})
+
+    sub_btn = ''
+    data_script = ''
+    if tracks_payload:
+        payload = json.dumps({'tracks': tracks_payload, 'default_on': bool(default_on)},
+                             ensure_ascii=False,
+                             separators=(',', ':')).replace('</', '<\\/')
+        sub_btn = ('<button type="button" class="vsub-btn off" '
+                   'title="开关字幕">字幕 关</button>')
+        data_script = (f'<script type="application/json" class="vsub-data">'
+                       f'{payload}</script>')
+    return (
+        '<div class="video">\n'
+        '  <h3>视频</h3>\n'
+        f'  <video controls preload="none" src="{html.escape(str(video_rel_path), quote=True)}"></video>\n'
+        '  <div class="vbar">\n'
+        f'    {sub_btn}\n'
+        '    <div class="rate-wrap">\n'
+        '      <button type="button" class="rate-btn" title="播放速度">1.0x</button>\n'
+        f'      <div class="rate-menu">{rate_menu}</div>\n'
+        '    </div>\n'
+        '  </div>\n'
+        f'  {data_script}\n'
+        '</div>'
+    )
+
+
 def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_path=None,
                  comments_html='', cover_url=None, course_id='', chapter_id='',
-                 audio_dubber='', audio_size=0, audio_time=''):
+                 audio_dubber='', audio_size=0, audio_time='', video_subtitles=None,
+                 video_subtitle_on=True):
     cover_block = ""
     if cover_url:
         # 封面图也带 data-cap，纳入正文同一个灯箱画廊（点击可放大、左右翻页）
@@ -811,12 +973,7 @@ def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_p
         )
     video_block = ""
     if video_rel_path:
-        video_block = (
-            '<div class="video">\n'
-            '  <h3>视频</h3>\n'
-            f'  <video controls preload="none" src="{video_rel_path}"></video>\n'
-            '</div>'
-        )
+        video_block = _render_video_block(video_rel_path, video_subtitles, video_subtitle_on)
     return (_HTML_TEMPLATE
             .replace("__COURSE__", html.escape(course_name or ""))
             .replace("__TITLE__", html.escape(title or ""))
@@ -1212,6 +1369,26 @@ def _relocate_media_paths(fragment):
                   fragment)
 
 
+def _drop_missing_video(fragment, output_dir):
+    """视频块里的 mp4 不存在时，整块丢弃。
+
+    视频课的视频是异步下载的，可能因为 ffmpeg/驱动/网络问题没落地。此时若仍把
+    <video> 写进 HTML，打开就是「点了没反应」的坏播放器；不如直接不渲染，
+    并在日志里说明缺哪一集。
+    """
+    if not fragment:
+        return fragment
+    m = re.search(r'<video[^>]*src="([^"]+)"', fragment)
+    if not m:
+        return fragment
+    rel = unquote(m.group(1))
+    disk_path = os.path.join(output_dir, *[p for p in rel.split('/') if p])
+    if os.path.exists(disk_path):
+        return fragment
+    logger.warning("视频文件缺失，已从合成页里移除该播放器：%s", rel)
+    return ''
+
+
 def _finalize_course(work_dir, output_dir, course_name):
     """把「课程介绍 + 全部讲」合成 <FILES_STORE>/<课程名>.html，并删除中间产物。
 
@@ -1248,11 +1425,13 @@ def _finalize_course(work_dir, output_dir, course_name):
         except Exception as exc:  # noqa: BLE001
             logger.error("读取讲 HTML 失败（%s）：%s", fpath, exc)
             continue
-        if parts and parts['content']:
+        if parts and (parts['content'] or parts['video'] or parts['audio']):
+            # 视频课有的讲正文是空的（只有视频），不能再以「正文非空」作为收录条件
             # 单讲 HTML 的音视频路径以 .work/<课程名>/ 为基准，合成后 HTML
             # 在 FILES_STORE 根目录，需要把 ../../ 前缀去掉才指向同一文件。
             parts['audio'] = _relocate_media_paths(parts['audio'])
-            parts['video'] = _relocate_media_paths(parts['video'])
+            parts['video'] = _drop_missing_video(_relocate_media_paths(parts['video']),
+                                                 output_dir)
             lectures.append(parts)
 
     if not lectures:
@@ -1375,6 +1554,9 @@ class ArticlePipeline:
                 video_rel = f'../../{VIDEO_DIRNAME}/{course_name}/{article_title}.mp4'
 
             # 先写「单讲 HTML」（进度可见 + 断点续爬依据），爬虫结束时再合成并删除
+            video_subs = []
+            if video_rel and item.get('article_subtitles'):
+                video_subs = self._fetch_subtitles(item)
             comments_html = _render_comments(item.get('comments'), item.get('comments_essence'))
             file_path = os.path.join(self.file_dir, WORK_DIRNAME, course_name, f'{article_title}.html')
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
@@ -1387,7 +1569,9 @@ class ArticlePipeline:
                                 chapter_id=item.get('chapter_id', ''),
                                 audio_dubber=item.get('article_audio_dubber', ''),
                                 audio_size=item.get('article_audio_size', 0),
-                                audio_time=item.get('article_audio_time', ''))
+                                audio_time=item.get('article_audio_time', ''),
+                                video_subtitles=video_subs,
+                                video_subtitle_on=bool(item.get('article_show_subtitle', True)))
             with open(file_path, 'w+', encoding='utf-8') as f:
                 f.write(html)
 
@@ -1396,6 +1580,35 @@ class ArticlePipeline:
             self._course_ids.setdefault(course_name, set()).add(item['article_id'])
             self._write_manifest(course_name)
         return item
+
+    def _fetch_subtitles(self, item):
+        """下载并解析该讲的 .vtt 字幕，返回 [{label, lang, cues}]（下载失败就少一条）。"""
+        out = []
+        for sub in item.get('article_subtitles') or []:
+            url = (sub.get('url') or '').strip()
+            if not url:
+                continue
+            try:
+                resp = requests.get(url, timeout=30,
+                                    headers={'Referer': 'https://time.geekbang.org/'})
+                if resp.status_code != 200:
+                    logger.warning("字幕下载失败（%s，status %s）：%s",
+                                   item['article_title'], resp.status_code, url)
+                    continue
+                # 字幕文件声明 utf-8；requests 可能猜成 ISO-8859-1，按内容重新解码
+                text = resp.content.decode('utf-8', errors='replace')
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("字幕下载异常（%s）：%s", item['article_title'], exc)
+                continue
+            cues = _parse_vtt(text)
+            if not cues:
+                logger.warning("字幕解析为空（%s，%s）", item['article_title'], url)
+                continue
+            logger.info("字幕已收录：%s（%s，%d 条）", item['article_title'],
+                        sub.get('lang') or '?', len(cues))
+            out.append({'label': sub.get('name') or '', 'lang': sub.get('lang') or '',
+                        'cues': cues})
+        return out
 
     def _write_manifest(self, course_name):
         """把当前课程的已抓文章 id 写成 articles.json（仅作爬取期间记录）。"""
@@ -1436,12 +1649,32 @@ class ArticlePipeline:
         video_dir = os.path.join(self.file_dir, VIDEO_DIRNAME, course_name)
         os.makedirs(video_dir, exist_ok=True)
         out_mp4 = os.path.join(video_dir, f'{article_title}.mp4')
+
+        # 复用策略：文件存在还要看「够不够清楚」。旧版本抓的是 540p，如果这次接口
+        # 给出的最高档是 1080p，就必须重下（否则永远停在低画质）。
+        from jikeshijian.vod_grabber import grab_mp4, _probe_dims
+        want_h = int(item.get('video_height') or 0)
         if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 0:
-            logger.info("视频已存在，跳过：%s/%s", item['course_name'], item['article_title'])
-            return
-        from jikeshijian.vod_grabber import grab_mp4
-        ok, msg = grab_mp4(item.get('play_auth'), item['video_id'], out_mp4)
+            cur_w, cur_h = _probe_dims(out_mp4)
+            if not want_h or (cur_h and cur_h >= want_h * 0.95):
+                logger.info("视频已存在且清晰度达标（%sx%s），跳过：%s/%s",
+                            cur_w, cur_h, item['course_name'], item['article_title'])
+                return
+            logger.info("视频清晰度不足（现 %sx%s < 目标 %sp），重新下载：%s/%s",
+                        cur_w, cur_h, want_h, item['course_name'], item['article_title'])
+
+        ok, msg = grab_mp4(item.get('play_auth'), item['video_id'], out_mp4,
+                           definition=item.get('definition') or None)
         if ok:
-            logger.info("视频下载完成：%s/%s -> %s", item['course_name'], item['article_title'], out_mp4)
+            got_w, got_h = _probe_dims(out_mp4)
+            logger.info("视频下载完成：%s/%s -> %s（%s，%sx%s）",
+                        item['course_name'], item['article_title'], out_mp4,
+                        item.get('definition') or '默认清晰度', got_w, got_h)
+            if want_h and got_h and got_h < want_h * 0.95:
+                logger.warning(
+                    "视频清晰度低于接口给出的最高档：实际 %sx%s，期望 %sp（%s）。"
+                    "https://time.geekbang.org 上该讲可选档位受账号/网络影响，"
+                    "若需要更高画质可稍后重跑（已存在的低画质文件会被自动替换）。",
+                    got_w, got_h, want_h, item.get('definition') or '')
         else:
             logger.error("【视频下载失败】%s/%s：%s", item['course_name'], item['article_title'], msg)

@@ -600,15 +600,17 @@ class JkArticleSpider(scrapy.Spider):
                     }
                 )
             elif video_id:
-                # 正文已抓但视频 mp4 缺失时，仍补抓视频（增量不会因正文存在而漏掉视频）。
+                # 正文已抓时仍要核对视频：mp4 可能缺失，也可能是旧版本抓的低清晰度版本。
+                # 旧逻辑「mp4 存在就跳过」会让 960x540 的老文件永远升不到 1080p，
+                # 所以这里一律走一遍 video_play_auth -> GetPlayInfo，由 pipeline 按
+                # GetPlayInfo 里的最高清晰度判断「文件够清楚就跳过、不够就重下」。
                 mp4_path = os.path.join(
                     file_dir, VIDEO_DIRNAME, _safe_filename(course_name),
                     _safe_filename(article_title) + '.mp4',
                 )
-                if not os.path.exists(mp4_path):
-                    yield from self._schedule_video(video_id, article_id, course_name, article_title)
-                else:
-                    self.logger.debug("视频已存在，跳过：%s/%s", course_name, article_title)
+                if os.path.exists(mp4_path):
+                    self.logger.debug("视频已存在，校验清晰度：%s/%s", course_name, article_title)
+                yield from self._schedule_video(video_id, article_id, course_name, article_title)
 
     def parse_article(self, response):
         meta = response.meta
@@ -633,6 +635,24 @@ class JkArticleSpider(scrapy.Spider):
         item['article_audio_size'] = article.get('audio_size') or 0
         item['article_audio_time'] = (article.get('audio_time') or '').strip()
         item['article_video_id'] = meta.get('video_id') or ''
+        # 视频字幕：接口的 subtitles 是 [{url, free_url, lang, name, type, format}]，
+        # url 是可匿名下载的 .vtt（离线合成时嵌进 HTML，播放器里就能开关字幕）。
+        subtitles = []
+        for sub in (article.get('subtitles') or []):
+            if not isinstance(sub, dict):
+                continue
+            url = (sub.get('url') or sub.get('free_url') or '').strip()
+            if not url:
+                continue
+            subtitles.append({
+                'url': url,
+                'lang': (sub.get('lang') or '').strip(),
+                'name': (sub.get('name') or '').strip(),
+                'format': (sub.get('format') or 'vtt').strip().lower(),
+            })
+        item['article_subtitles'] = subtitles
+        # 官网播放器默认是否开字幕（show_subtitle=1 时极客是默认显示的，跟着走）
+        item['article_show_subtitle'] = bool(article.get('show_subtitle'))
         item['comments'] = None
         item['comments_essence'] = None
 
@@ -751,6 +771,22 @@ class JkArticleSpider(scrapy.Spider):
         item['m3u8_url'] = m3u8_url
         item['play_auth'] = play_auth   # 交给 pipeline 用真实播放器解密抓取
         item['plaintext'] = plaintext
+
+        # 清晰度：GetPlayInfo 会一次返回全部档位（如 LD/SD/HD），挑分辨率最高的一路，
+        # 让 grabber 指定 definition 播放，避免播放器按网速自动落到 540p。
+        from jikeshijian.vod_helper import pick_best_play_info
+        best = pick_best_play_info(play_list) or {}
+        item['definition'] = best.get('definition') or ''
+        item['video_width'] = best.get('width') or 0
+        item['video_height'] = best.get('height') or 0
+        item['video_size'] = best.get('size') or 0
+        levels = ", ".join(
+            "%s=%sx%s" % (str(i.get('Definition') or '?'), i.get('Width'), i.get('Height'))
+            for i in play_list if isinstance(i, dict))
+        self.logger.info(
+            "视频清晰度：%s/%s -> %s（%sx%s），可选档位 [%s]",
+            meta['course_name'], meta['article_title'],
+            item['definition'] or '默认', item['video_width'], item['video_height'], levels)
         yield item
 
     @staticmethod

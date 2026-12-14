@@ -20,5 +20,8 @@ resource/
 logs/
 *.log
 
+# Node 依赖（jikeshijian/_gen_vod_rand.js 需要 jsdom，靠 package.json 复现，不提交 node_modules）
+node_modules/
+
 # 备份 / 压缩包
 *.zip

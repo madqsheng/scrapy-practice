@@ -138,7 +138,14 @@ def _gen_vod_rand():
     except subprocess.TimeoutExpired:
         raise RuntimeError("生成 Rand 超时（node 60s）")
     if proc.returncode != 0:
-        raise RuntimeError(f"生成 Rand 失败（node）：{proc.stderr.strip()[:300]}")
+        err = proc.stderr.strip()
+        if "Cannot find module 'jsdom'" in err:
+            raise RuntimeError(
+                "生成 Rand 失败：node 找不到 jsdom 模块。"
+                f"请在 {os.path.dirname(script)} 目录执行 `npm install jsdom`"
+                "（或设置环境变量 VOD_JSDOM_PATH 指向已安装 jsdom 的 node_modules 目录）"
+            )
+        raise RuntimeError(f"生成 Rand 失败（node）：{err[:300]}")
     rand = proc.stdout.strip()
     if len(rand) != 88:
         raise RuntimeError(f"生成 Rand 格式异常（长度 {len(rand)}，应为 88）：{rand[:50]}")
@@ -210,7 +217,60 @@ def build_get_play_info_url(play_auth_obj, video_id):
 
 
 # --------------------------------------------------------------------------- #
-# 3. 下载 m3u8 + 解密合并为 mp4
+# 3. 清晰度选择
+# --------------------------------------------------------------------------- #
+# 阿里云清晰度代号由低到高：FD(流畅) < LD(标清) < SD(高清) < HD(超清) < OD(原画)
+# < 2K < 4K。但代号与实际分辨率并不严格对应（实测「Agent Skill」这门课：
+# LD=960x540、SD=1280x720、HD=1920x1080），所以以 Height/Width 为主排序依据，
+# 代号只用来兜底/展示。
+_DEF_RANK = {"FD": 0, "LD": 1, "SD": 2, "HD": 3, "OD": 4, "2K": 5, "4K": 6}
+
+
+def pick_best_play_info(play_list):
+    """从 GetPlayInfo 的 PlayInfoList 里挑「最清晰」的一路。
+
+    返回 dict（definition/width/height/bitrate/size/format/play_url），
+    play_list 为空或不含视频流时返回 None。
+    """
+    best = None
+    best_key = None
+    for info in play_list or []:
+        if not isinstance(info, dict):
+            continue
+        if str(info.get("StreamType") or "video").lower() != "video":
+            continue
+        if not info.get("PlayURL"):
+            continue
+        try:
+            h = int(info.get("Height") or 0)
+        except (TypeError, ValueError):
+            h = 0
+        try:
+            w = int(info.get("Width") or 0)
+        except (TypeError, ValueError):
+            w = 0
+        try:
+            br = float(info.get("Bitrate") or 0)
+        except (TypeError, ValueError):
+            br = 0.0
+        def_code = str(info.get("Definition") or "").upper()
+        key = (h, w, br, _DEF_RANK.get(def_code, -1))
+        if best_key is None or key > best_key:
+            best_key = key
+            best = {
+                "definition": def_code,
+                "width": w,
+                "height": h,
+                "bitrate": br,
+                "size": info.get("Size") or 0,
+                "format": info.get("Format") or "",
+                "play_url": info.get("PlayURL") or "",
+            }
+    return best
+
+
+# --------------------------------------------------------------------------- #
+# 4. 下载 m3u8 + 解密合并为 mp4
 # --------------------------------------------------------------------------- #
 def find_ffmpeg(preferred="ffmpeg"):
     """定位可用的 ffmpeg 可执行文件。
@@ -218,7 +278,9 @@ def find_ffmpeg(preferred="ffmpeg"):
     优先级：
       1) 环境变量 FFMPEG_BIN（显式指定绝对路径最稳）
       2) PATH 里的 ffmpeg（shutil.which）
-      3) 常见「自带 ffmpeg」的第三方软件目录（剪映 JianyingPro、Krita、conda 等，
+      3) 项目自带 tools/ffmpeg/bin/ffmpeg.exe
+      4) pip 包 imageio-ffmpeg 自带的静态 ffmpeg（最省事：pip install imageio-ffmpeg）
+      5) 常见「自带 ffmpeg」的第三方软件目录（剪映 JianyingPro、Krita、conda 等，
          用版本无关的通配符，避免写死版本号）。很多用户机器上已经躺着一个真 ffmpeg，
          只是没加进 PATH——这里自动找到它，省去用户手动安装。
     返回绝对路径；都找不到返回 None。
@@ -231,8 +293,32 @@ def find_ffmpeg(preferred="ffmpeg"):
     p = shutil.which(preferred or "ffmpeg")
     if p:
         return p
+
+    # 项目自带
+    here = os.path.dirname(os.path.abspath(__file__))
+    for rel in (("..", "tools", "ffmpeg", "bin", "ffmpeg.exe"),
+                ("..", "tools", "ffmpeg.exe")):
+        cand = os.path.normpath(os.path.join(here, *rel))
+        if os.path.exists(cand):
+            return cand
+
+    # imageio-ffmpeg 自带静态 ffmpeg（当前解释器装了就能直接用）
+    try:
+        import imageio_ffmpeg  # type: ignore
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.exists(exe):
+            return exe
+    except Exception:  # noqa: BLE001 - 未安装/不可用都继续往下找
+        pass
+
     import glob
+    import sys
     candidates = [
+        # 同解释器 site-packages 里 imageio-ffmpeg 的二进制（import 失败时的兜底）
+        os.path.join(os.path.dirname(sys.executable), "Lib", "site-packages",
+                     "imageio_ffmpeg", "binaries", "ffmpeg-*.exe"),
+        os.path.expanduser(
+            "~/miniconda3/Lib/site-packages/imageio_ffmpeg/binaries/ffmpeg-*.exe"),
         os.path.expandvars(r"%LOCALAPPDATA%\JianyingPro\Apps\*\ffmpeg.exe"),
         r"D:\software\Krita*\bin\ffmpeg.exe",
         r"D:\software\miniconda\Library\bin\ffmpeg.exe",
