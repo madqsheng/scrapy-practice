@@ -865,11 +865,22 @@ class JkArticleSpider(scrapy.Spider):
 
         # 视频课文章：正文照常落盘，同时另起一条链路去取真实 mp4（video_play_auth -> GetPlayInfo -> 下载合并）。
         # 视频下载不阻塞正文，走独立 VideoItem，由 pipeline 完成。
+        #
+        # 例外：正文自己就嵌了可直接抓的 HLS（直播回放类课程常见，没有阿里私有加密）。
+        # 那份比 Chrome 抓流更可靠——实测抓流有只拿到 44:00、而 HLS 是完整 1:28:30 的情况。
+        # 这种情况直接让 pipeline 用正文那份当课程级视频，跳过浏览器抓流：
+        # 既快，也不会同一段视频在 video/ 下存两份。
+        body = article['article_content'] or ''
         if item['article_video_id']:
-            yield from self._schedule_video(
-                item['article_video_id'], meta['article_id'],
-                meta['course_name'], meta['article_title'],
-            )
+            if '.m3u8' in body and ('<video' in body or '<source' in body):
+                item['video_from_content'] = True
+                self.logger.info("正文含完整 HLS，改用正文视频，跳过 Chrome 抓流：%s/%s",
+                                 meta['course_name'], meta['article_title'])
+            else:
+                yield from self._schedule_video(
+                    item['article_video_id'], meta['article_id'],
+                    meta['course_name'], meta['article_title'],
+                )
 
         # 先取「精选」（sort=0，点赞降序，官网默认展示），成功后再取「最新」（sort=1，时间降序）
         yield scrapy.Request(

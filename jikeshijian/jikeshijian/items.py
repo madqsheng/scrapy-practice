@@ -41,6 +41,9 @@ class ArticleItem(scrapy.Item):
     # 每项 {url, lang, name, format}，url 指向可匿名下载的 .vtt
     article_subtitles = scrapy.Field()
     article_show_subtitle = scrapy.Field()  # 官网默认是否开字幕（show_subtitle）
+    # 该讲的视频是直接从正文内嵌 HLS 取的（不是走 Chrome 抓流）。
+    # 这类讲不会产生 VideoItem，pipeline 得自己补一次「视频结果」回调。
+    video_from_content = scrapy.Field()
 
 # 视频数据结构：由 spider 调 video_play_auth + GetPlayInfo 取得播放地址后，
 # 交给 ArticlePipeline 用真实播放器（Chrome）解密抓取并合并为 mp4（离线可看）。

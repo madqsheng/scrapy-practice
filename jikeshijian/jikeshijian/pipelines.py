@@ -1528,12 +1528,23 @@ def _localize_embedded_video(url, file_dir, course_name, article_title, index):
     return rel if ok else ''
 
 
-def _localize_content_media(content, file_dir, course_name, article_title):
+def _rel_to_abs(file_dir, rel):
+    """把 `../../video/<课程>/<文件>` 这类「相对 .work/<课程>/ 基准」的路径还原成磁盘路径。"""
+    parts = [p for p in (rel or '').replace('\\', '/').split('/') if p and p != '..']
+    return os.path.join(file_dir, *parts) if parts else ''
+
+
+def _localize_content_media(content, file_dir, course_name, article_title, promote_to=None):
     """正文 HTML 里的远程图片 / 内嵌视频 → 本地文件 + 相对路径。
 
     相对路径统一写成 `../../<dir>/<课程名>/<file>`（以 .work/<课程名>/ 为基准），
     合成到根目录时由 _relocate_media_paths 去掉 `../../`。
     任何一项失败都保持原样，不破坏页面结构。
+
+    promote_to：给了就说明这一讲的「课程级 mp4」位还空着。此时正文里第一个
+    可直接抓的 HLS 就是那支视频，直接落盘到该路径（由 .video 容器播放，带字幕
+    和倍速条），并把正文里这一块删掉。不这样做会同一段视频存两份、页面上还
+    多一个播放器——实测课程级抓流偶尔只拿到一半（44:00 vs 完整 1:28:30）。
     """
     if not content or not file_dir:
         return content
@@ -1550,22 +1561,44 @@ def _localize_content_media(content, file_dir, course_name, article_title):
 
     # —— 2. 内嵌视频 ——
     counter = [0]
+    promoted = [False]          # 是否已经用正文里那份充当课程级视频
 
     def _video_repl(m):
         attrs, inner = m.group(1), m.group(2)
         src_m = re.search(r'\bsrc="([^"]+)"', attrs)
+        from_source = False
         if not src_m:
             src_m = re.search(r'<source\b[^>]*\bsrc="([^"]+)"', inner)
+            from_source = True          # 地址在 <source> 子标签里
         if not src_m:
             return m.group(0)
         src = src_m.group(1)
         if not src.startswith('http'):
             return m.group(0)          # 已经是本地路径，别重复处理
+
+        # 课程级视频位空着，而正文里正好嵌着可直接抓的 HLS：这一份就是那支视频。
+        if promote_to and not promoted[0] and '.m3u8' in src.lower():
+            dest = _rel_to_abs(file_dir, promote_to)
+            if dest and os.path.exists(dest) and os.path.getsize(dest) > 0:
+                promoted[0] = True     # 之前已经下过，直接复用
+                return ''
+            if dest:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if _hls_to_mp4(src, dest):
+                    promoted[0] = True
+                    logger.info("正文内嵌 HLS 作为课程级视频落盘：%s", promote_to)
+                    return ''
+
         counter[0] += 1
         rel = _localize_embedded_video(src, file_dir, course_name, article_title, counter[0])
         if not rel:
             return m.group(0)          # 抓不到就保留远程流，联网时还能播
-        new_attrs = attrs.replace(f'src="{src}"', f'src="{rel}"')
+        if from_source:
+            # <video><source src=...></video>：地址在子标签上，必须提到 <video> 自身，
+            # 否则待会儿删掉 <source> 就剩一个没有 src 的空播放器。
+            new_attrs = f'{attrs} src="{rel}"'
+        else:
+            new_attrs = attrs.replace(f'src="{src}"', f'src="{rel}"')
         # poster 也一起本地化，否则离线时视频区是块空白
         pm = re.search(r'poster="([^"]+)"', new_attrs)
         if pm and pm.group(1).startswith('http'):
@@ -1829,7 +1862,20 @@ class ArticlePipeline:
             if self.localize_media:
                 content_html = _localize_content_media(
                     item['article_content'], self.file_dir,
-                    item['course_name'], item['article_title'])
+                    item['course_name'], item['article_title'],
+                    promote_to=video_rel)
+            # 这一讲用的是正文内嵌 HLS（spider 没走 Chrome 抓流），不会有 VideoItem
+            # 回调。这里补一次，否则 _video_done 永远差一个，整门课卡着不合并。
+            if item.get('video_from_content'):
+                dest = _rel_to_abs(self.file_dir, video_rel) if video_rel else ''
+                got = bool(dest and os.path.exists(dest) and os.path.getsize(dest) > 0)
+                if not got:
+                    # 课程级文件没落成，但正文里还有本地播放器的话内容并没丢
+                    got = f'src="{VIDEO_DIRNAME}/' in content_html or \
+                          f'src="../../{VIDEO_DIRNAME}/' in content_html
+                self._notify('_on_video_result', item['course_name'],
+                             item['article_title'], got,
+                             '' if got else '正文 HLS 也未能下载')
             html = _render_html(item['course_name'], item['article_title'],
                                 content_html, audio_rel_path=audio_rel,
                                 video_rel_path=video_rel,
