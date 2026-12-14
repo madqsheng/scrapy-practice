@@ -413,6 +413,10 @@ class JkArticleSpider(scrapy.Spider):
         missing = []
         done_skipped = []
         file_dir = self.settings.get('FILES_STORE') or ''
+        # 课程级跳过只在「裸跑 scrapy crawl jk」时生效：名单必须来自 settings.MY_COURSES，
+        # 且命令行没传 courses / course_ids。命令行显式点名的课视为「我就是要爬这门」，
+        # 一律不跳过（追更新时最常用）。
+        skip_done_courses = (not self.courses) and (not self.course_ids)
         for name in names:
             hit, via_norm = _lookup(name)
             if hit:
@@ -423,10 +427,10 @@ class JkArticleSpider(scrapy.Spider):
                 # 放在这里（拿到 id、还没下发任何请求之前），所以命中的课程
                 # 连章节列表都不会去查，真正零请求。force=1 可绕过。
                 done, done_path = _course_already_done(file_dir, title)
-                if done and not self.force:
+                if done and skip_done_courses and not self.force:
                     done_skipped.append(f"{title}（{os.path.getsize(done_path) / 1048576:.1f}MB）")
                     continue
-                if done and self.force:
+                if done and skip_done_courses and self.force:
                     self.logger.info("强制模式：虽已有 %s，仍按 force=1 重爬「%s」",
                                      os.path.basename(done_path), title)
                 resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}})

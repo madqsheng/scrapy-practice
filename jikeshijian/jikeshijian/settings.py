@@ -137,10 +137,11 @@ MY_PRODUCT_DATA = {
 # （见 jk_article._resolve_offline 的 by_norm 兜底），两边写哪种都能匹配上。
 # 更新中/未完结的课不用管：有多少章节就下多少，增量模式下次再补。
 #
-# 课程级跳过：名单里的课，如果 FILES_STORE 根目录已有 <课程名>.html（合成页），
-# 整门课直接跳过、一个请求都不发（见 jk_article._resolve_offline）。
-# 想让某门重爬：加 -a force=1，或删掉那个 html。代价是跳过期间该课的新增章节
-# 也不会被补——要追更新就得先 force 重爬或删文件。
+# 课程级跳过：**只在裸跑 `scrapy crawl jk` 时生效**（名单来自本文件 MY_COURSES）。
+# 名单里的课，如果 FILES_STORE 根目录已有 <课程名>.html（合成页），整门课直接跳过、
+# 一个请求都不发（见 jk_article._resolve_offline 的 skip_done_courses）。
+# 命令行点了名的（-a courses / -a course_ids）一律不跳过——那是「我就要爬这门」；
+# 想让整份名单重爬，加 -a force=1，或删掉对应的 html。
 MY_COURSES = [
     # —— Agent / 大模型工程 ——
     "智能语音 Agent 开发实战",
