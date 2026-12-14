@@ -65,6 +65,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .content p{margin:1em 0;}
   .content img{max-width:100%; height:auto; display:block; margin:24px auto;
     border:1px solid var(--border); border-radius:6px; cursor:zoom-in;}
+  /* 文章开头通栏封面图（article_cover） */
+  .cover{margin:0 0 28px; text-align:center;}
+  .cover img{max-width:100%; width:100%; height:auto; display:block; margin:0 auto;
+    border:1px solid var(--border); border-radius:8px; cursor:zoom-in;}
+  .cover figcaption{margin-top:8px; font-size:13px; color:var(--muted);}
   .content pre{background:var(--code-bg); border:1px solid var(--border);
     border-radius:8px; padding:16px; overflow-x:auto; font-size:14px; line-height:1.6;}
   .content code{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;}
@@ -78,10 +83,30 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .content table{border-collapse:collapse; width:100%; margin:1.2em 0;}
   .content th,.content td{border:1px solid var(--border); padding:8px 12px;}
   .content ul,.content ol{padding-left:1.6em;}
-  /* 音频条（放在顶部） */
-  .audio{margin:0 0 28px; padding:14px 0; border-bottom:1px solid var(--border);}
+  /* 音频条（放在顶部）：元信息 + 播放器 + 倍速 */
+  .audio{margin:0 0 28px; padding:14px 16px; border:1px solid var(--border);
+    border-radius:10px; background:var(--code-bg);}
   .audio h3{font-size:14px; color:var(--muted); margin:0 0 10px; font-weight:600;}
-  .audio audio{width:100%;}
+  .audio-player{display:flex; align-items:center; gap:10px;}
+  .audio-player audio{flex:1; min-width:0; width:auto;}
+  .audio audio{width:100%; display:block;}
+  .audio-meta{display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-bottom:12px;}
+  .audio-meta .au-field{display:inline-flex; align-items:center; gap:5px; white-space:nowrap;}
+  .audio-meta .au-field + .au-field::before{content:'·'; color:var(--muted); opacity:.5; margin-right:9px;}
+  .audio-meta .au-label{color:var(--muted); font-size:12px;}
+  .audio-meta .au-val{font-size:13px; font-weight:600; color:var(--text);}
+  .audio .rate-wrap{margin-left:auto; position:relative;}
+  .audio .rate-btn{font-size:12px; padding:4px 10px; min-width:48px; border:1px solid var(--border);
+    border-radius:6px; background:var(--bg); color:var(--accent); cursor:pointer;}
+  .audio .rate-btn:hover{border-color:var(--accent);}
+  .audio .rate-menu{display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:50;
+    min-width:82px; background:var(--bg); border:1px solid var(--border);
+    border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.16); overflow:hidden;}
+  .audio .rate-menu.open{display:block;}
+  .audio .rate-menu button{display:block; width:100%; text-align:left; padding:7px 12px;
+    font-size:13px; border:none; background:transparent; color:var(--text); cursor:pointer;}
+  .audio .rate-menu button:hover{background:var(--code-bg);}
+  .audio .rate-menu button.active{color:var(--accent); font-weight:600;}
   .video{margin:0 0 28px; padding:14px 0; border-bottom:1px solid var(--border);}
   .video h3{font-size:14px; color:var(--muted); margin:0 0 10px; font-weight:600;}
   .video video{width:100%; background:#000;}
@@ -94,10 +119,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     background:var(--bg); color:var(--text); cursor:pointer;}
   .copybtn:hover{border-color:var(--accent); color:var(--accent);}
   .codebox pre{border:none; border-radius:0; margin:0; background:transparent; padding:12px 14px; line-height:1.55;}
-  .codebox pre code{display:block;}
-  .ln{display:block;}
-  .ln-n{display:inline-block; width:2.8em; text-align:right; margin-right:1em;
-    color:var(--text); font-size:.82em; font-weight:700; opacity:.55; user-select:none;}
+  .codebox pre code{display:block; white-space:pre;}
+  /* 行号独立 gutter：与 pre 相同的字号/行高/上下 padding，逐行对齐且不破坏高亮 span */
+  .codebody{display:flex; align-items:stretch; overflow:hidden;}
+  .code-gutter{flex:0 0 auto; padding:12px 10px 12px 14px; margin:0; white-space:pre;
+    text-align:right; font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    font-size:14px; line-height:1.55; color:var(--muted); opacity:.65;
+    user-select:none; border-right:1px solid var(--border);}
+  .codebody pre{flex:1 1 auto; min-width:0; overflow-x:auto;}
   /* 图片图注 + 悬停「点击放大」提示 */
   .content figure.fig{margin:1.6em 0; text-align:center;}
   .content figure.fig img{margin:0 auto;}
@@ -107,30 +136,29 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     border-radius:12px; background:rgba(0,0,0,.62); color:#fff; font-size:12px; line-height:1.7;
     opacity:0; transition:opacity .15s; pointer-events:none; white-space:nowrap;}
   .content .imgwrap:hover .imghint{opacity:1;}
-  /* 灯箱：整屏浮窗 + 放大后的图片（默认按窗口宽度铺满，长图可上下滚动） */
-  .lightbox{position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,.92);
-    display:flex; flex-direction:column; opacity:0; transition:opacity .16s ease;}
+  /* 灯箱：极简版——深色遮罩 + 图片按比例自适应铺满（object-fit:contain，无左右黑边），
+     只有页码 + 左右翻页 + 关闭，点遮罩任意处或 Esc 关闭 */
+  .lightbox{position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,.9);
+    display:flex; align-items:center; justify-content:center; opacity:0;
+    transition:opacity .16s ease;}
   .lightbox.lb-show{opacity:1;}
-  .lb-bar{position:fixed; top:0; left:0; right:0; height:50px; z-index:3;
-    display:flex; align-items:center; gap:8px; padding:0 14px; color:#eee; font-size:13px;
-    background:linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,0));}
-  .lb-count{min-width:62px; opacity:.9;}
-  .lb-count.lb-pct{min-width:54px; text-align:center;}
-  .lb-spacer{flex:1;}
-  .lb-btn{background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.28);
-    color:#f0f0f0; border-radius:6px; padding:4px 10px; font-size:13px; line-height:1.6;
-    cursor:pointer;}
-  .lb-btn:hover{background:rgba(255,255,255,.24);}
-  .lb-stage{flex:1; overflow:auto; padding:58px 16px 10px; text-align:center; cursor:zoom-in;}
-  .lb-stage.lb-grabbing{cursor:grabbing;}
-  .lb-stage img{display:block; margin:0 auto; max-width:none; border-radius:4px;
-    background:#fff; box-shadow:0 10px 44px rgba(0,0,0,.55);}
-  .lb-cap{max-height:24vh; overflow:auto; color:#d8d8d8; font-size:14px; line-height:1.7;
-    text-align:center; padding:6px 24px 16px;}
-  .lb-nav{position:fixed; top:50%; transform:translateY(-50%); z-index:3; width:44px;
-    height:72px; display:flex; align-items:center; justify-content:center; font-size:34px;
-    color:#fff; background:rgba(255,255,255,.1); border:none; cursor:pointer; user-select:none;}
-  .lb-nav:hover{background:rgba(255,255,255,.24);}
+  .lb-stage{position:absolute; inset:52px 0 0 0; display:flex; align-items:center;
+    justify-content:center; padding:0 64px;}
+  .lb-stage img{max-width:100%; max-height:100%; display:block; object-fit:contain; cursor:default;}
+  .lb-top{position:absolute; top:0; left:0; right:0; height:52px; z-index:3;
+    display:flex; align-items:center; justify-content:space-between; padding:0 20px;
+    color:#e8e8e8; font-size:14px;}
+  .lb-count{letter-spacing:.05em; opacity:.9;}
+  .lb-close{background:none; border:none; color:#e8e8e8; font-size:15px; line-height:1;
+    padding:8px 10px; cursor:pointer;}
+  .lb-close:hover{color:#fff;}
+  .lb-cap{position:absolute; left:0; right:0; bottom:16px; z-index:3; color:#d8d8d8;
+    font-size:13px; line-height:1.6; text-align:center; padding:0 80px;}
+  .lb-nav{position:absolute; top:50%; transform:translateY(-50%); z-index:3; width:52px;
+    height:78px; display:flex; align-items:center; justify-content:center; font-size:40px;
+    color:#fff; background:none; border:none; cursor:pointer; user-select:none; opacity:.75;}
+  .lb-nav:hover{opacity:1;}
+  .lb-prev{left:6px;} .lb-next{right:6px;}
   /* 课程介绍页（课程介绍.html） */
   .course-meta{margin:0 0 22px; padding:12px 16px; border:1px solid var(--border);
     border-radius:8px; background:var(--code-bg); font-size:14px; color:var(--muted); line-height:1.9;}
@@ -178,11 +206,12 @@ window.MathJax = {
 <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
 </head>
 <body>
-<article class="article">
+<article class="article" data-course-id="__COURSE_ID__" data-chapter-id="__CHAPTER_ID__">
   <header class="article-header">
     <div class="course">__COURSE__</div>
     <h1 class="title">__TITLE__</h1>
   </header>
+__COVER__
 __AUDIO__
 __VIDEO__
   <div class="content">
@@ -196,121 +225,111 @@ __COMMENTS__
   function enhanceCode(pre){
     var code = pre.querySelector('code');
     if(!code) return;
-    var rawText = code.textContent;  // 复制用：注入行号前的纯净代码（含原始缩进与换行，无行号）
-    if(window.hljs){ try{ window.hljs.highlightElement(code); }catch(e){} }
-    var html = code.innerHTML;
-    var lines = html.split(String.fromCharCode(10));
-    if(lines.length && lines[lines.length-1].trim()==='') lines.pop();
-    code.innerHTML = lines.map(function(l,i){
-      return '<span class="ln"><span class="ln-n">'+(i+1)+'</span><span class="ln-c">'+(l===''?'&nbsp;':l)+'</span></span>';
-    }).join('');
+    // 复制用：高亮/行号之前的纯净代码（含原始缩进与换行，无任何注入内容）
+    var rawText = code.textContent;
+    var lineCount = rawText.replace(/\\n$/, '').split(String.fromCharCode(10)).length;
+
+    // 关键：行号用「左侧独立 gutter 列」渲染，绝不重建 code.innerHTML，
+    // 否则 hljs 生成的高亮 <span> 会被纯文本行号覆盖（旧版 bug）。
+    var wrap = document.createElement('div'); wrap.className='codebody';
+    var gutter = document.createElement('div'); gutter.className='code-gutter';
+    var nums='';
+    for(var n=1;n<=lineCount;n++) nums += n + String.fromCharCode(10);
+    gutter.textContent = nums;
+    wrap.appendChild(gutter);
+    // 注意顺序：先把 box 放到 pre 原位置（此时 pre.parentNode 仍是 .content），
+    // 最后才把 pre 移进 wrap。若先把 pre 塞进 wrap 再 insertBefore，会造成
+    // box 与 wrap 循环嵌套 -> HierarchyRequestError -> 整段脚本中断。
     var box = document.createElement('div'); box.className='codebox';
-    pre.parentNode.insertBefore(box, pre); box.appendChild(pre);
+    pre.parentNode.insertBefore(box, pre);
+    box.appendChild(wrap);
+    wrap.appendChild(pre);
+
+    // 高亮：直接作用于 code 本身；行号在旁列，两者行高一致即可逐行对齐。
+    // 极客正文里代码块几乎都是 language-plain（假语言），必须自动检测才有颜色。
+    var lang = 'text';
+    if(window.hljs){
+      try{
+        var m=(code.className||'').match(/language-([\\w+#-]+)/);
+        var declared = m ? m[1] : '';
+        var usable = declared && declared !== 'plain' && declared !== 'text'
+                     && window.hljs.getLanguage(declared);
+        if(usable){
+          window.hljs.highlightElement(code);
+          lang = declared;
+        } else {
+          // plain / 未知语言：自动检测，并把检测到的语言回写到 class 供样式使用
+          var r = window.hljs.highlightAuto(rawText);
+          code.innerHTML = r.value;
+          lang = r.language || 'text';
+          code.className = 'language-' + lang;
+        }
+      }catch(e){}
+    }
     var bar=document.createElement('div'); bar.className='codebar';
-    var m=(code.className||'').match(/language-([\\w+#-]+)/);
-    var lang=m?m[1]:'text';
     var ls=document.createElement('span'); ls.className='codelang'; ls.textContent=lang;
-    var btn=document.createElement('button'); btn.className='copybtn'; btn.type='button'; btn.textContent='复制';
+    var btn=document.createElement('button'); btn.className='copybtn'; btn.type='button'; btn.textContent='复制代码';
     btn.addEventListener('click', function(){
       navigator.clipboard.writeText(rawText).then(function(){
-        btn.textContent='已复制'; setTimeout(function(){btn.textContent='复制';},1500);
-      }, function(){ btn.textContent='复制失败'; setTimeout(function(){btn.textContent='复制';},1500); });
+        btn.textContent='已复制'; setTimeout(function(){btn.textContent='复制代码';},1500);
+      }, function(){ btn.textContent='复制失败'; setTimeout(function(){btn.textContent='复制代码';},1500); });
     });
-    bar.appendChild(ls); bar.appendChild(btn); box.insertBefore(bar, pre);
+    bar.appendChild(ls); bar.appendChild(btn); box.insertBefore(bar, wrap);
   }
-  /* ================= 图片灯箱：点击正文图片 -> 整屏浮窗放大预览 ================= */
-  var GAL = [];        // 本页所有可预览图片 {src, cap, w, h}
+  /* ================= 图片灯箱：极简版（深色遮罩 + contain 自适应 + 翻页 + 关闭） ================= */
+  var GAL = [];        // 本页所有可预览图片 {src, cap}
   var LB = null;       // 浮窗 DOM 引用，首次打开时构建
   var cur = 0;         // 当前预览第几张
-  var natW = 0, natH = 0, scale = 1;
 
-  function mkBtn(txt, title, fn){
-    var b=document.createElement('button');
-    b.type='button'; b.className='lb-btn'; b.textContent=txt; b.title=title||'';
-    b.addEventListener('click', function(e){ e.stopPropagation(); fn(); });
-    return b;
-  }
   function buildLightbox(){
     var ov=document.createElement('div'); ov.className='lightbox';
-    var bar=document.createElement('div'); bar.className='lb-bar';
+
+    var top=document.createElement('div'); top.className='lb-top';
     var cnt=document.createElement('span'); cnt.className='lb-count';
-    var pct=document.createElement('span'); pct.className='lb-count lb-pct';
-    bar.appendChild(cnt);
-    bar.appendChild(document.createElement('span')).className='lb-spacer';
-    bar.appendChild(mkBtn(String.fromCharCode(8722), '缩小 (-)', function(){ setScale(scale/1.25); }));
-    bar.appendChild(pct);
-    bar.appendChild(mkBtn('+', '放大 (+)', function(){ setScale(scale*1.25); }));
-    bar.appendChild(mkBtn('适应', '按窗口宽度显示 (0)', function(){ setScale(fitScale()); }));
-    bar.appendChild(mkBtn('1:1', '按原始像素显示', function(){ setScale(1); }));
-    bar.appendChild(mkBtn('原图', '在新标签页打开原始图片', function(){
-      if(GAL[cur]) window.open(GAL[cur].src, '_blank'); }));
-    bar.appendChild(mkBtn('关闭', '关闭 (Esc)', closeLightbox));
+    var close=document.createElement('button'); close.type='button'; close.className='lb-close';
+    close.textContent='关闭'; close.title='关闭 (Esc)';
+    close.addEventListener('click', function(e){ e.stopPropagation(); closeLightbox(); });
+    top.appendChild(cnt); top.appendChild(close);
 
     var stage=document.createElement('div'); stage.className='lb-stage';
     var im=document.createElement('img'); stage.appendChild(im);
     var cap=document.createElement('div'); cap.className='lb-cap';
     var prev=document.createElement('button'); prev.type='button'; prev.className='lb-nav lb-prev';
-    prev.innerHTML='&lsaquo;'; prev.title='上一张 (' + String.fromCharCode(8592) + ')';
+    prev.innerHTML='&lsaquo;'; prev.title='上一张 (←)';
     var next=document.createElement('button'); next.type='button'; next.className='lb-nav lb-next';
-    next.innerHTML='&rsaquo;'; next.title='下一张 (' + String.fromCharCode(8594) + ')';
+    next.innerHTML='&rsaquo;'; next.title='下一张 (→)';
     prev.addEventListener('click', function(e){ e.stopPropagation(); step(-1); });
     next.addEventListener('click', function(e){ e.stopPropagation(); step(1); });
 
-    ov.appendChild(bar); ov.appendChild(stage); ov.appendChild(cap);
+    ov.appendChild(top); ov.appendChild(stage); ov.appendChild(cap);
     ov.appendChild(prev); ov.appendChild(next);
-    // 点空白处关闭；拖动可平移放大后的图；滚轮缩放
-    stage.addEventListener('mousedown', function(e){ if(e.target===stage||e.target===im) startDrag(e); });
-    stage.addEventListener('click', function(e){ if(e.target===stage && !movedFlag) closeLightbox(); });
-    ov.addEventListener('wheel', function(e){
-      e.preventDefault(); setScale(scale * (e.deltaY<0 ? 1.15 : 1/1.15));
-    }, {passive:false});
+    // 点图片以外的任意处关闭（stage 空白区、top、cap 均可）
+    stage.addEventListener('click', function(e){ if(e.target!==im) closeLightbox(); });
+    cap.addEventListener('click', closeLightbox);
+    top.addEventListener('click', function(e){ if(e.target===top) closeLightbox(); });
     document.body.appendChild(ov);
-    LB={ov:ov, stage:stage, img:im, cap:cap, cnt:cnt, pct:pct, prev:prev, next:next};
+    LB={ov:ov, img:im, cap:cap, cnt:cnt, prev:prev, next:next};
   }
-  // 拖动平移
-  var drag=null, movedFlag=false;
-  function startDrag(e){
-    if(!LB) return;
-    drag={x:e.clientX, y:e.clientY, l:LB.stage.scrollLeft, t:LB.stage.scrollTop};
-    movedFlag=false;
-    LB.stage.classList.add('lb-grabbing');
-    document.addEventListener('mousemove', onDrag);
-    document.addEventListener('mouseup', endDrag);
-  }
-  function onDrag(e){
-    if(!drag) return;
-    var dx=e.clientX-drag.x, dy=e.clientY-drag.y;
-    if(Math.abs(dx)>3 || Math.abs(dy)>3) movedFlag=true;
-    LB.stage.scrollLeft = drag.l - dx;
-    LB.stage.scrollTop  = drag.t - dy;
-  }
-  function endDrag(){
-    drag=null;
-    if(LB) LB.stage.classList.remove('lb-grabbing');
-    document.removeEventListener('mousemove', onDrag);
-    document.removeEventListener('mouseup', endDrag);
-  }
-  // 「适应」比例：按浮窗宽度铺满，但不超过原图像素（避免放大后发虚）
-  function fitScale(){
-    var avail = (LB ? LB.stage.clientWidth : 1200) - 32;
-    return natW ? Math.min(avail/natW, 1) : 1;
-  }
-  function setScale(s){
-    scale = Math.max(0.1, Math.min(8, s));
-    if(!LB) return;
-    if(!natW){ LB.img.style.width=''; LB.img.style.height=''; LB.pct.textContent='—'; return; }
-    var w = Math.round(natW*scale);
-    LB.img.style.width = w + 'px';
-    LB.img.style.height = 'auto';
-    // 比浮窗还宽时左对齐，否则居中的话左侧会被裁掉且滚不到
-    LB.img.style.margin = (w > LB.stage.clientWidth - 32) ? '0' : '0 auto';
-    LB.pct.textContent = Math.round(scale*100) + '%';
+  // 按窗口可用空间等比缩放到最大（含放大），让图片尽量铺满、又不超出窗口
+  function fitImage(g){
+    var probe = new Image();
+    probe.onload = function(){
+      if(GAL[cur] !== g) return;  // 已翻到别张，别覆盖
+      var w = probe.naturalWidth, h = probe.naturalHeight;
+      if(!w || !h) return;
+      var availW = (LB.stage.clientWidth || window.innerWidth) - 128;  // 左右各 64px 留给翻页箭头
+      var availH = (LB.stage.clientHeight || window.innerHeight) - 24;
+      var scale = Math.min(availW / w, availH / h);  // contain：不裁剪
+      LB.img.style.width  = Math.max(1, Math.round(w * scale)) + 'px';
+      LB.img.style.height = Math.max(1, Math.round(h * scale)) + 'px';
+    };
+    probe.src = g.src;
   }
   function show(i){
     if(!GAL.length) return;
     cur = (i + GAL.length) % GAL.length;
     var g = GAL[cur];
-    natW = g.w || 0; natH = g.h || 0;
+    LB.img.style.width = ''; LB.img.style.height = '';  // 先复位，避免沿用上一张尺寸
     LB.img.src = g.src;
     LB.img.alt = g.cap || '';
     LB.cnt.textContent = (cur+1) + ' / ' + GAL.length;
@@ -319,27 +338,19 @@ __COMMENTS__
     var one = GAL.length <= 1;
     LB.prev.style.display = one ? 'none' : '';
     LB.next.style.display = one ? 'none' : '';
-    setScale(fitScale());
-    // 还没加载过的图（拿不到 naturalWidth）：先用预加载量出真实尺寸再定比例
-    if(!natW){
-      var probe=new Image();
-      probe.onload=function(){
-        g.w=natW=probe.naturalWidth||0; g.h=natH=probe.naturalHeight||0;
-        if(GAL[cur]===g) setScale(fitScale());
-      };
-      probe.src=g.src;
-    }
+    fitImage(g);
   }
+  window.addEventListener('resize', function(){
+    if(LB && LB.ov.style.display !== 'none' && GAL[cur]) fitImage(GAL[cur]);
+  });
   function step(d){ show(cur + d); }
   function openLightbox(i){
     if(!LB) buildLightbox();
-    natW=0;
     LB.ov.style.display='flex';
     document.body.style.overflow='hidden';
     var f=function(){ LB.ov.classList.add('lb-show'); };
     if(window.requestAnimationFrame) requestAnimationFrame(f); else f();
     show(i);
-    LB.stage.scrollTop=0;
   }
   function closeLightbox(){
     if(!LB) return;
@@ -352,14 +363,13 @@ __COMMENTS__
     if(e.key==='Escape') closeLightbox();
     else if(e.key==='ArrowLeft') step(-1);
     else if(e.key==='ArrowRight') step(1);
-    else if(e.key==='+' || e.key==='=') setScale(scale*1.25);
-    else if(e.key==='-' || e.key==='_') setScale(scale/1.25);
-    else if(e.key==='0') setScale(fitScale());
   });
 
   function enhanceImg(img){
     if(img.closest && img.closest('figure.fig')) return;
-    var cap = img.getAttribute('title') || img.getAttribute('alt') || '';
+    // data-cap 显式指定图注（封面图填空串以不显示）；没写则回退到 title/alt
+    var dc = img.getAttribute('data-cap');
+    var cap = (dc !== null) ? dc : (img.getAttribute('title') || img.getAttribute('alt') || '');
     var parentFig = img.closest ? img.closest('figure') : null;
     if(parentFig && !parentFig.classList.contains('fig')){
       parentFig.classList.add('fig');
@@ -384,13 +394,10 @@ __COMMENTS__
     wrap.appendChild(hint);
 
     // 登记进本页画廊（alt="图片" 是极客的占位文字，不算图注）
-    var g={src:img.getAttribute('src')||'', cap:(cap && cap!=='图片') ? cap : '',
-           w:img.naturalWidth||0, h:img.naturalHeight||0};
+    var g={src:img.getAttribute('src')||'', cap:(cap && cap!=='图片') ? cap : ''};
     var idx = GAL.push(g) - 1;
-    img.addEventListener('load', function(){ g.w=img.naturalWidth||g.w; g.h=img.naturalHeight||g.h; });
     img.addEventListener('click', function(e){
       e.preventDefault(); e.stopPropagation();
-      g.w = img.naturalWidth || g.w; g.h = img.naturalHeight || g.h;
       openLightbox(idx);
     });
     // 图片被 <a> 包住时（极客的推广图/问卷图），拦截跳转，保证点击仍是放大预览
@@ -399,8 +406,45 @@ __COMMENTS__
   }
   var pres=document.querySelectorAll('.content pre');
   for(var i=0;i<pres.length;i++) enhanceCode(pres[i]);
-  var imgs=document.querySelectorAll('.content img');
+  // 封面图在画廊第一位，其次是正文图片（阅读顺序）
+  var imgs=document.querySelectorAll('.cover img, .content img');
   for(var j=0;j<imgs.length;j++) enhanceImg(imgs[j]);
+  // 音频倍速：点当前倍速按钮展开菜单，选一项后设置对应 audio 的 playbackRate
+  var rateBtns = document.querySelectorAll('.audio .rate-btn');
+  for(var rb=0; rb<rateBtns.length; rb++){
+    rateBtns[rb].addEventListener('click', function(e){
+      e.stopPropagation();
+      var box = this.parentNode;                 // .rate-wrap
+      var menu = box.querySelector('.rate-menu');
+      var willOpen = !menu.classList.contains('open');
+      // 先关掉所有菜单（合成阅读器一页有多篇音频）
+      var allMenu = document.querySelectorAll('.audio .rate-menu');
+      for(var m=0;m<allMenu.length;m++) allMenu[m].classList.remove('open');
+      if(willOpen) menu.classList.add('open');
+    });
+  }
+  var rateItems = document.querySelectorAll('.audio .rate-menu button');
+  for(var ri=0; ri<rateItems.length; ri++){
+    rateItems[ri].addEventListener('click', function(e){
+      e.stopPropagation();
+      var rate = this.getAttribute('data-rate');
+      var box = this.closest('.audio');
+      var au = box ? box.querySelector('audio') : null;
+      if(au){ try{ au.playbackRate = parseFloat(rate); }catch(err){} }
+      var menu = this.parentNode;
+      var items = menu.querySelectorAll('button');
+      for(var k=0;k<items.length;k++) items[k].classList.remove('active');
+      this.classList.add('active');
+      var wrap = menu.parentNode;                  // .rate-wrap
+      var btn = wrap.querySelector('.rate-btn');
+      if(btn) btn.textContent = (rate==='1' ? '1.0' : rate) + 'x';
+      menu.classList.remove('open');
+    });
+  }
+  document.addEventListener('click', function(){
+    var ms = document.querySelectorAll('.audio .rate-menu.open');
+    for(var q=0;q<ms.length;q++) ms[q].classList.remove('open');
+  });
   // 评论区「最新 / 精选」切换
   var cmtTabs = document.querySelectorAll('.comments-tabs .tab');
   for(var t=0; t<cmtTabs.length; t++){
@@ -419,6 +463,43 @@ __COMMENTS__
 </body>
 </html>
 """
+
+
+# ---------------------------------------------------------------------------
+# 章节名映射：chapter_id -> 「篇名」。
+# 极客接口只给 chapter_id、不给章节名，目录分组全靠这张表。
+#   - 内置已核实课程的映射（key 为课程 id，value 为 chapter_id -> 篇名）
+#   - 可在包目录放 chapter_names.json 覆盖/扩充（结构同下），新增课程无需改代码
+#   - 查不到的 chapter_id 由渲染层按「第 N 部分」兜底
+# ---------------------------------------------------------------------------
+_BUILTIN_CHAPTER_NAMES = {
+    # LangChain实战课（100617601）：已按接口 7 个 chapter_id 与浏览器目录逐条核对
+    "100617601": {
+        "3423": "开篇词",
+        "3424": "启程篇",
+        "3426": "基础篇",
+        "3487": "应用篇",
+        "3766": "实战篇",
+        "3769": "结束语&结课测试",
+        "3842": "加餐分享",
+    },
+}
+
+
+def _load_chapter_names():
+    """加载章节名映射：内置表为底，外部 chapter_names.json 覆盖/扩充。"""
+    result = {cid: dict(m) for cid, m in _BUILTIN_CHAPTER_NAMES.items()}
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chapter_names.json')
+    if os.path.exists(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                extra = json.load(f)
+            for cid, m in (extra or {}).items():
+                result.setdefault(str(cid), {}).update(
+                    {str(k): str(v) for k, v in (m or {}).items()})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("读取 chapter_names.json 失败，仅用内置章节映射：%s", exc)
+    return result
 
 
 def _safe_filename(name):
@@ -641,13 +722,65 @@ def _render_course_body(item):
     return '\n'.join(parts)
 
 
-def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_path=None, comments_html=''):
+def _fmt_audio_size(size_bytes):
+    """把音频字节数格式化成人类可读的大小（如 5.16 MB）。"""
+    try:
+        n = int(size_bytes)
+    except (TypeError, ValueError):
+        return ''
+    if n <= 0:
+        return ''
+    mb = n / (1024 * 1024)
+    if mb >= 1:
+        return f'{mb:.2f} MB'
+    return f'{n / 1024:.0f} KB'
+
+
+def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_path=None,
+                 comments_html='', cover_url=None, course_id='', chapter_id='',
+                 audio_dubber='', audio_size=0, audio_time=''):
+    cover_block = ""
+    if cover_url:
+        # 封面图也带 data-cap，纳入正文同一个灯箱画廊（点击可放大、左右翻页）
+        cover_block = (
+            '<figure class="cover">'
+            f'<img src="{html.escape(str(cover_url), quote=True)}" alt="封面图" data-cap="">'
+            '</figure>'
+        )
     audio_block = ""
     if audio_rel_path:
+        # 元信息：讲述 / 大小 / 时长（接口早有数据，只是旧版没渲染）
+        meta_bits = []
+        if audio_dubber:
+            meta_bits.append(
+                f'<span class="au-field"><span class="au-label">讲述</span> '
+                f'<span class="au-val">{html.escape(str(audio_dubber))}</span></span>')
+        size_str = _fmt_audio_size(audio_size)
+        if size_str:
+            meta_bits.append(
+                f'<span class="au-field"><span class="au-label">大小</span> '
+                f'<span class="au-val">{size_str}</span></span>')
+        if audio_time:
+            meta_bits.append(
+                f'<span class="au-field"><span class="au-label">时长</span> '
+                f'<span class="au-val">{html.escape(str(audio_time))}</span></span>')
+        # 分隔符用 CSS 伪元素挂在每项前面（第一项不显示），窄屏换行也不会留下孤立的点
+        meta_html = '<div class="audio-meta">' + ''.join(meta_bits) + '</div>' if meta_bits else ''
+        # 倍速菜单：点当前倍速展开，选一项后由 JS 设置 audio.playbackRate
+        rates = ['0.75', '1', '1.25', '1.5', '2']
+        rate_menu = ''.join(
+            f'<button type="button" data-rate="{r}"'
+            f'{" class=\"active\"" if r == "1" else ""}>{r}x</button>' for r in rates)
         audio_block = (
             '<div class="audio">\n'
-            '  <h3>音频</h3>\n'
-            f'  <audio controls preload="none" src="{audio_rel_path}"></audio>\n'
+            f'  {meta_html}\n'
+            '  <div class="audio-player">\n'
+            f'    <audio controls preload="none" src="{html.escape(str(audio_rel_path), quote=True)}"></audio>\n'
+            '    <div class="rate-wrap">\n'
+            '      <button type="button" class="rate-btn" title="播放语速">1.0x</button>\n'
+            f'      <div class="rate-menu">{rate_menu}</div>\n'
+            '    </div>\n'
+            '  </div>\n'
             '</div>'
         )
     video_block = ""
@@ -659,8 +792,11 @@ def _render_html(course_name, title, body_html, audio_rel_path=None, video_rel_p
             '</div>'
         )
     return (_HTML_TEMPLATE
-            .replace("__COURSE__", course_name or "")
-            .replace("__TITLE__", title or "")
+            .replace("__COURSE__", html.escape(course_name or ""))
+            .replace("__TITLE__", html.escape(title or ""))
+            .replace("__COURSE_ID__", html.escape(str(course_id or ""), quote=True))
+            .replace("__CHAPTER_ID__", html.escape(str(chapter_id or ""), quote=True))
+            .replace("__COVER__", cover_block)
             .replace("__BODY__", body_html or "")
             .replace("__AUDIO__", audio_block)
             .replace("__VIDEO__", video_block)
@@ -690,13 +826,27 @@ body{margin:0;}
 .sb-catalog-title::before{content:'';width:4px;height:16px;background:#FF6A00;border-radius:2px;}
 .sb-catalog-title .cnt{margin-left:auto;font-weight:400;font-size:12px;color:#999;}
 .sb-list{list-style:none;margin:0;padding:0 0 48px;}
-.sb-item{display:flex;align-items:flex-start;gap:10px;padding:12px 18px;cursor:pointer;
+/* 章节分组头：可折叠，带讲数 */
+.sb-chapter{margin:6px 0 0;}
+.sb-chapter-hd{display:flex;align-items:center;gap:8px;width:100%;padding:11px 18px;
+  background:#f7f8fa;border:none;border-left:3px solid transparent;cursor:pointer;
+  font-size:14px;font-weight:700;color:#222;text-align:left;line-height:1.4;}
+.sb-chapter-hd:hover{background:#f0f1f3;}
+.sb-chapter-hd .arrow{font-size:11px;color:#999;transition:transform .15s;flex-shrink:0;}
+.sb-chapter.collapsed .sb-chapter-hd .arrow{transform:rotate(-90deg);}
+.sb-chapter-hd .ch-name{flex:1;min-width:0;}
+.sb-chapter-hd .ch-cnt{font-weight:400;font-size:12px;color:#999;flex-shrink:0;}
+.sb-chapter-body{list-style:none;margin:0;padding:0;}
+.sb-chapter.collapsed .sb-chapter-body{display:none;}
+.sb-item{display:flex;align-items:flex-start;gap:10px;padding:11px 18px 11px 30px;cursor:pointer;
   font-size:14px;color:#333;line-height:1.5;border-left:3px solid transparent;}
 .sb-item:hover{background:#fafafa;}
 .sb-item .n{color:#b0b0b0;font-size:13px;flex-shrink:0;min-width:2em;text-align:right;line-height:1.5;}
 .sb-item .t{flex:1;min-width:0;}
 .sb-item.active{color:#FF6A00;border-left-color:#FF6A00;background:#fff7f0;font-weight:600;}
 .sb-item.active .n{color:#FF6A00;}
+/* 课程介绍单列一项 */
+.sb-intro .sb-item{padding-left:18px;font-weight:600;}
 .main{flex:1;min-width:0;padding:28px 40px 96px;}
 .panel-nav{max-width:860px;margin:0 auto 16px;display:flex;gap:12px;align-items:center;}
 .panel-nav button{border:1px solid #e5e5e5;background:#fff;color:#333;font-size:13px;
@@ -711,6 +861,9 @@ body{margin:0;}
 }
 .lp-title{font-size:30px;font-weight:700;line-height:1.45;color:#1a1a1a;margin:0 0 22px;}
 .lp-title a{color:inherit;text-decoration:none;}
+.lecture-panel .cover{margin:0 0 26px;text-align:center;}
+.lecture-panel .cover img{max-width:100%;width:100%;height:auto;display:block;margin:0 auto;
+  border:1px solid #e5e5e5;border-radius:8px;cursor:zoom-in;}
 [hidden]{display:none !important;}
 """
 
@@ -739,6 +892,14 @@ _COURSE_LAYOUT_JS = """<script>
   if(prev) prev.addEventListener('click', function(){ show(cur - 1); });
   if(next) next.addEventListener('click', function(){ show(cur + 1); });
 
+  // 章节头点击折叠/展开
+  var chHds = document.querySelectorAll('.sb-chapter-hd');
+  for(var c=0;c<chHds.length;c++){
+    chHds[c].addEventListener('click', function(){
+      this.parentNode.classList.toggle('collapsed');
+    });
+  }
+
   var sb = document.querySelector('.sb-search');
   if(sb){
     sb.addEventListener('input', function(){
@@ -746,6 +907,13 @@ _COURSE_LAYOUT_JS = """<script>
       for(var m=0;m<items.length;m++){
         var t = items[m].textContent.toLowerCase();
         items[m].style.display = (q === '' || t.indexOf(q) >= 0) ? '' : 'none';
+      }
+      // 搜索时：章节组里有命中项的就展开并显示，否则整组隐藏
+      var chapters = document.querySelectorAll('.sb-chapter');
+      for(var g=0;g<chapters.length;g++){
+        var vis = chapters[g].querySelectorAll('.sb-item:not([style*="display: none"])');
+        chapters[g].style.display = vis.length ? '' : 'none';
+        if(q !== '' && vis.length) chapters[g].classList.remove('collapsed');
       }
     });
   }
@@ -817,10 +985,11 @@ def _course_enhance_script():
 
 
 def _render_course_reader(course_name, lectures):
-    """把一门课的讲列表渲染成「左目录 + 右正文」单页。
+    """把一门课的讲列表渲染成「左目录（按章节分组）+ 右正文」单页。
 
-    lectures: 有序 list of dict，每项含 title / audio / video / content / comments
-              （audio/video/comments 为完整 HTML 片段，content 为正文富文本）。
+    lectures: 有序 list of dict，每项含 title / chapter_id / cover / audio / video /
+              content / comments（除 chapter_id 外均为完整 HTML 片段）。
+    目录 li 的 data-idx 与 lectures 索引严格一致，面板按同一索引显示。
     """
     head = re.search(r'<head>.*?</head>', _HTML_TEMPLATE, re.S).group(0)
     head = re.sub(r'<title>.*?</title>', '', head, flags=re.S)
@@ -831,19 +1000,63 @@ def _render_course_reader(course_name, lectures):
     hljs = '<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>'
     enhance = _course_enhance_script()
 
-    sidebar_items = []
+    # 课程 id 取第一讲携带的，用于查章节名映射
+    course_id = next((l.get('course_id', '') for l in lectures if l.get('course_id')), '')
+    ch_names = _load_chapter_names().get(str(course_id), {})
+
+    def item_li(i, lec):
+        title = lec['title']
+        # 把标题里的「01｜xxx」数字前缀抽到序号列，剩余部分才是标题，避免「01 01｜」重复
+        num = re.match(r'^(\d+)\s*[｜|]\s*(.*)$', title)
+        if num:
+            num_html = f'<span class="n">{num.group(1)}</span>'
+            rest = num.group(2)
+        else:
+            num_html = '<span class="n"></span>'
+            rest = title
+        return (f'<li class="sb-item" data-idx="{i}">{num_html}'
+                f'<span class="t">{html.escape(rest)}</span></li>')
+
+    # ---- 左侧目录：按 chapter_id 分组 ----
+    groups = []       # [(章节名, [idx, ...])]，保持首次出现顺序
+    group_index = {}  # chapter_id -> 在 groups 中的位置
+    for i, lec in enumerate(lectures):
+        cid = lec.get('chapter_id', '') or ''
+        if cid in group_index:
+            groups[group_index[cid]][1].append(i)
+        else:
+            group_index[cid] = len(groups)
+            groups.append((cid, [i]))
+
+    sidebar_chunks = []
+    fallback_no = 0
+    for cid, idxs in groups:
+        if not cid:
+            # 课程介绍（无章节）：单列置顶，不做成可折叠章节
+            sidebar_chunks.append('<li class="sb-intro">' + '\n'.join(item_li(i, lectures[i]) for i in idxs) + '</li>')
+            continue
+        name = ch_names.get(str(cid), '')
+        if not name:
+            fallback_no += 1
+            name = f'第 {fallback_no} 部分'
+        hd = ('<li class="sb-chapter">'
+              '<div class="sb-chapter-hd"><span class="arrow">▼</span>'
+              f'<span class="ch-name">{html.escape(name)}</span>'
+              f'<span class="ch-cnt">{len(idxs)} 讲</span></div>'
+              '<ul class="sb-chapter-body">'
+              + '\n'.join(item_li(i, lectures[i]) for i in idxs)
+              + '</ul></li>')
+        sidebar_chunks.append(hd)
+
+    # ---- 右侧面板 ----
     panels = []
     for i, lec in enumerate(lectures):
         title = lec['title']
-        num = re.match(r'^(\d+)', title)
-        num_html = f'<span class="n">{num.group(1)}</span>' if num else '<span class="n"></span>'
-        sidebar_items.append(
-            f'<li class="sb-item" data-idx="{i}">{num_html}'
-            f'<span class="t">{html.escape(title)}</span></li>')
         panels.append(
             f'<article class="lecture-panel" data-idx="{i}"'
             f'{" hidden" if i else ""}>\n'
             f'  <h1 class="lp-title">{html.escape(title)}</h1>\n'
+            f'  {lec.get("cover", "")}\n'
             f'  {lec["audio"]}\n'
             f'  {lec["video"]}\n'
             f'  {lec["content"]}\n'
@@ -860,7 +1073,7 @@ def _render_course_reader(course_name, lectures):
         '    <input class="sb-search" type="text" placeholder="搜索课程内容">\n'
         '    <div class="sb-catalog-title">课程目录'
         f'<span class="cnt">共 {len(lectures)} 讲</span></div>\n'
-        '    <ul class="sb-list">\n' + '\n'.join(sidebar_items) + '\n    </ul>\n'
+        '    <ul class="sb-list">\n' + '\n'.join(sidebar_chunks) + '\n    </ul>\n'
         '  </aside>\n'
         '  <main class="main">\n'
         '    <div class="panel-nav">\n'
@@ -893,14 +1106,20 @@ def _extract_lecture(html_text):
 
     title_el = art.cssselect('h1.title')
     title = title_el[0].text_content().strip() if title_el else ''
+    course_id = (art.get('data-course-id') or '').strip()
+    chapter_id = (art.get('data-chapter-id') or '').strip()
 
     audio = art.cssselect('.audio')
     video = art.cssselect('.video')
+    cover = art.cssselect('figure.cover')
     content = art.cssselect('.content')
     comments = art.cssselect('section.comments-section')
 
     return {
         'title': title,
+        'course_id': course_id,
+        'chapter_id': chapter_id,
+        'cover': _outer_html(cover[0]) if cover else '',
         'audio': _outer_html(audio[0]) if audio else '',
         'video': _outer_html(video[0]) if video else '',
         'content': _outer_html(content[0]) if content else '',
@@ -957,7 +1176,13 @@ def _finalize_course(course_dir, course_name):
         return
 
     lectures.sort(key=lambda l: _lecture_sort_key(l['title']))
-    merged = [{'title': '课程介绍', 'audio': '', 'video': '', 'content': intro, 'comments': ''}] + lectures
+    # 课程介绍置顶（刻意设计：即使极客官网把介绍放在课程外，我们也放在开篇词之前）
+    course_id = next((l.get('course_id', '') for l in lectures if l.get('course_id')), '')
+    intro_item = {
+        'title': '课程介绍', 'course_id': course_id, 'chapter_id': '',
+        'cover': '', 'audio': '', 'video': '', 'content': intro, 'comments': '',
+    }
+    merged = [intro_item] + lectures
 
     html = _render_course_reader(course_name, merged)
     out = os.path.join(course_dir, f'{course_name}.html')
@@ -999,7 +1224,8 @@ class CoursePipeline:
                 os.makedirs(folder_path)
 
             html = _render_html(item['course_name'], item['course_name'],
-                                _render_course_body(item))
+                                _render_course_body(item),
+                                course_id=item.get('course_id', ''))
             file_path = os.path.join(folder_path, '课程介绍.html')
             with open(file_path, 'w+', encoding='utf-8') as f:
                 f.write(html)
@@ -1067,7 +1293,13 @@ class ArticlePipeline:
             html = _render_html(item['course_name'], item['article_title'],
                                 item['article_content'], audio_rel_path=audio_rel,
                                 video_rel_path=video_rel,
-                                comments_html=comments_html)
+                                comments_html=comments_html,
+                                cover_url=item.get('article_cover'),
+                                course_id=item.get('course_id', ''),
+                                chapter_id=item.get('chapter_id', ''),
+                                audio_dubber=item.get('article_audio_dubber', ''),
+                                audio_size=item.get('article_audio_size', 0),
+                                audio_time=item.get('article_audio_time', ''))
             with open(file_path, 'w+', encoding='utf-8') as f:
                 f.write(html)
 

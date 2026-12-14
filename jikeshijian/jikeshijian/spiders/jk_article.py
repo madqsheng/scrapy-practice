@@ -558,6 +558,9 @@ class JkArticleSpider(scrapy.Spider):
             article_title = article['article_title']
             # 视频课文章列表里带 video_id（文本/音频课为空）；用它判断该篇是否为视频。
             video_id = str(article.get('video_id') or '').strip()
+            # 文章开头通栏大图 + 所属章节 id（列表接口已返回，零新增请求）
+            article_cover = str(article.get('article_cover') or '').strip()
+            chapter_id = str(article.get('chapter_id') or '').strip()
 
             # —— 增量/续爬：本地已存该讲 HTML 且未强制重爬，则跳过正文请求 ——
             # 命名规则与 pipeline 一致（_safe_filename），目录结构 <课程名>/<标题>.html。
@@ -590,6 +593,8 @@ class JkArticleSpider(scrapy.Spider):
                         'article_id': article_id,
                         'article_title': article_title,
                         'video_id': video_id,
+                        'article_cover': article_cover,
+                        'chapter_id': chapter_id,
                     }
                 )
             elif video_id:
@@ -616,7 +621,14 @@ class JkArticleSpider(scrapy.Spider):
         item['article_id'] = meta['article_id']
         item['article_title'] = meta['article_title']
         item['article_content'] = article['article_content']
-        item['article_audio_url'] = article['audio_download_url']
+        # 封面图 / 章节：正文接口优先，列表接口兜底（两边都有，不新增请求）
+        item['article_cover'] = (article.get('article_cover') or meta.get('article_cover') or '').strip()
+        item['chapter_id'] = str(article.get('chapter_id') or meta.get('chapter_id') or '').strip()
+        item['article_audio_url'] = article.get('audio_download_url') or ''
+        # 音频元信息（讲述/大小/时长）：正文接口返回，列表接口也有；无需新增请求
+        item['article_audio_dubber'] = (article.get('audio_dubber') or '').strip()
+        item['article_audio_size'] = article.get('audio_size') or 0
+        item['article_audio_time'] = (article.get('audio_time') or '').strip()
         item['article_video_id'] = meta.get('video_id') or ''
         item['comments'] = None
         item['comments_essence'] = None

@@ -26,9 +26,14 @@ class ArticleItem(scrapy.Item):
     article_id = scrapy.Field()  
     article_title = scrapy.Field()
     article_content = scrapy.Field()
+    article_cover = scrapy.Field()      # 文章开头通栏大图（article_cover，列表与正文接口都有）
     article_audio_url = scrapy.Field()
+    article_audio_dubber = scrapy.Field()  # 讲述者（audio_dubber，如「黄佳AI版」）
+    article_audio_size = scrapy.Field()    # 音频大小，字节（audio_size）
+    article_audio_time = scrapy.Field()    # 音频时长，形如 00:15:02（audio_time）
     course_id = scrapy.Field()
     course_name = scrapy.Field()
+    chapter_id = scrapy.Field()         # 所属章节 id，用于合成阅读器时按「篇」分组
     comments = scrapy.Field()           # /serv/v4/comment/list 评论（最新，sort=0）
     comments_essence = scrapy.Field()   # 同一接口评论（精选，sort=1）
     article_video_id = scrapy.Field()   # 视频课文章的 video_id（文本/音频课为空）
