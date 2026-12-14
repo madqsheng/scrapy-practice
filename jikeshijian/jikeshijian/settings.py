@@ -255,6 +255,12 @@ SCHEDULER_DISK_QUEUE = "scrapy.squeues.PickleFifoDiskQueue"
 # 改由 RateLimitGuardMiddleware 统一管：识别到限流信号就把间隔翻倍，连续正常后再慢慢降。
 AUTOTHROTTLE_ENABLED = False
 JK_MAX_DELAY = 180  # 退避上限（秒）
+
+# 正文里的远程图片 / 内嵌视频是否抓成本地（img/<课程名>/、video/<课程名>/）。
+# 开启后离线也能看到正文配图和内嵌视频；代价是每讲要多下几张图，视频还要过一遍
+# ffmpeg（内嵌视频通常很短，几秒到几十秒）。想先快速把文字抓下来可以设 False，
+# 那样正文里的地址保持远程，联网才能看。
+LOCALIZE_CONTENT_MEDIA = True
 JK_EASE_AFTER = 15  # 连续多少次正常响应后，把间隔降一档
 
 # 451 是极客时间的「请求过于频繁」，默认不在 Scrapy 的重试名单里，会被直接当失败丢掉。

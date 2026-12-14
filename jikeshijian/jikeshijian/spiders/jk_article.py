@@ -11,7 +11,7 @@ from scrapy import signals
 
 from jikeshijian.items import ArticleItem, CourseItem
 # 复用 pipeline 的文件名安全化规则与目录常量，保证「跳过判断」与「落盘命名」完全一致，不会比错文件。
-from jikeshijian.pipelines import _safe_filename, VIDEO_DIRNAME, WORK_DIRNAME
+from jikeshijian.pipelines import _safe_filename, VIDEO_DIRNAME, WORK_DIRNAME, _finalize_course
 
 # 离线课程索引（由第四种模式 `scrapy crawl jk -a rebuild_index=1` 重建，写入本文件同级
 # course_index.json）。优先用它离线解析课名，不再依赖运行时接口；索引缺失时才回退到
@@ -141,6 +141,10 @@ class JkArticleSpider(scrapy.Spider):
         self._plan = {}               # 课程名 -> 该课应有的 article_id 集合
         self._saved = {}              # 课程名 -> 已落盘的 article_id 集合
         self._bad_videos = {}         # 课程名 -> [失败的视频说明]
+        self._finalized = set()       # 已即时合并成 <课程名>.html 的课程
+        self._intro_saved = set()     # 课程介绍.html 已落盘的课程
+        self._video_total = {}        # 课程名 -> 该课带 video_id 的讲数
+        self._video_done = {}         # 课程名 -> 已回调结果的视频数
         self._current_course = ''     # 正在爬的课程（中断时写进记录）
         self._planned_names = []      # 本次名单（顺序）
         self._failed_info = {}        # 本次异常结束时的中断点
@@ -739,9 +743,13 @@ class JkArticleSpider(scrapy.Spider):
         file_dir = self.settings.get('FILES_STORE') or ''
         # 断点续爬：记下「正在爬哪门」和「这门该有多少讲」，用于判定整门完成 + 中断定位
         self._current_course = response.meta['course_name']
-        if self._progress_path:
-            self._plan[self._current_course] = {str(a['id']) for a in articles}
-            self._write_progress()
+        # 该课应有的讲 + 视频数：即时合并要靠它判断「这门课是不是爬齐了」。
+        # 与进度记录解耦（非裸跑模式也填），否则 -a courses 下就不会即时合并。
+        self._plan[self._current_course] = {str(a['id']) for a in articles}
+        n_video = sum(1 for a in articles if str(a.get('video_id') or '').strip())
+        if n_video:
+            self._video_total[self._current_course] = n_video
+        self._write_progress()
         for article in articles:
             course_id = response.meta['course_id']
             course_name = response.meta['course_name']
@@ -1135,24 +1143,28 @@ class JkArticleSpider(scrapy.Spider):
 
     def _on_lecture_saved(self, course_name, article_id):
         """pipeline 落盘完一讲后回调（单讲 HTML 已写好）。"""
-        if not self._progress_path:
-            return
         self._saved.setdefault(course_name, set()).add(str(article_id))
         self._check_course_done(course_name)
 
+    def _on_course_intro_saved(self, course_name):
+        """pipeline 落盘完「课程介绍.html」后回调。介绍是合成页置顶项，到了才有资格合并。"""
+        self._intro_saved.add(course_name)
+        self._try_finalize(course_name)
+
     def _on_video_result(self, course_name, article_title, ok, msg=''):
         """pipeline 处理完一讲视频后回调。"""
-        if not self._progress_path:
-            return
+        # 不管成败都算「这一个视频有结果了」，用于判断该课视频是否已全部走完
+        self._video_done[course_name] = self._video_done.get(course_name, 0) + 1
         if not ok:
             self._bad_videos.setdefault(course_name, []).append(
                 f"{article_title}：{msg}" if msg else article_title)
             self._write_progress()
         self._check_course_done(course_name)
+        self._try_finalize(course_name)   # 最后一个视频到位后立刻合并，不再等整轮跑完
 
     def _check_course_done(self, course_name):
         """该课所有讲都落盘、且没有失败视频 → 记进 done。"""
-        if not self._progress_path or course_name in self._done_courses:
+        if course_name in self._done_courses:
             return
         need = self._plan.get(course_name)
         if not need or not need.issubset(self._saved.get(course_name, set())):
@@ -1163,6 +1175,40 @@ class JkArticleSpider(scrapy.Spider):
         total = len(self._planned_names) or '?'
         self.logger.info("【续跑】课程完成（%s/%s）：%s", len(self._done_courses), total, course_name)
         self._write_progress()
+        self._try_finalize(course_name)
+
+    def _try_finalize(self, course_name):
+        """一门课讲齐了就立刻合并成 <FILES_STORE>/<课程名>.html，然后才去爬下一门。
+
+        完成条件（缺一不可，任一不满足就等下一个回调再试）：
+          1. 该课应有的讲全部落盘（_plan ⊆ _saved）
+          2. 没有失败的视频
+          3. 视频全部走完（_video_done ≥ _video_total）—— 视频是逐篇异步下的，
+             文章全落盘时 mp4 可能还没到，提前合并会把播放器从合成页里剔掉
+          4. 课程介绍.html 已落盘 —— 它是合成页的置顶项
+        合并成功后 .work/<课程名>/ 被删除，所以本方法天然幂等（目录没了直接退出）。
+        """
+        if course_name in self._finalized:
+            return
+        need = self._plan.get(course_name)
+        if not need or not need.issubset(self._saved.get(course_name, set())):
+            return
+        if self._bad_videos.get(course_name):
+            return
+        total_video = self._video_total.get(course_name, 0)
+        if total_video and self._video_done.get(course_name, 0) < total_video:
+            return
+        store = self.settings.get('FILES_STORE') or ''
+        if not store:
+            return
+        safe = _safe_filename(course_name)
+        work = os.path.join(store, WORK_DIRNAME, safe)
+        if not os.path.exists(os.path.join(work, '课程介绍.html')):
+            return
+        if _finalize_course(work, store, safe):
+            self._finalized.add(course_name)
+            self.logger.info("【即时合并】课程「%s」已落地为 %s.html，继续下一门",
+                             course_name, safe)
 
     def _clean_partial_course(self, course_name):
         """清掉中断课程的临时产物：.work/<课程>/ 整个目录 + 视频残片。

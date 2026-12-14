@@ -8,9 +8,11 @@ import os
 import re
 import json
 import shutil
+import hashlib
 import logging
 import html
-from urllib.parse import unquote
+import subprocess
+from urllib.parse import unquote, urlparse
 from datetime import datetime
 
 import requests
@@ -18,7 +20,7 @@ import scrapy
 from lxml import html as LH
 
 from jikeshijian.items import ArticleItem, CourseItem, VideoItem
-from jikeshijian.vod_helper import ffmpeg_available
+from jikeshijian.vod_helper import ffmpeg_available, find_ffmpeg
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +29,22 @@ logger = logging.getLogger(__name__)
 # 产物目录布局（均相对 FILES_STORE，即 resource/jikeshijian）：
 #   <课程名>.html                  最终阅读器，直接放在根目录（文件名本身即课程标识）
 #   audio/<课程名>/<讲标题>.<ext>   音频
-#   video/<课程名>/<讲标题>.mp4    视频
+#   video/<课程名>/<讲标题>.mp4    视频（课程级视频 + 正文内嵌视频都落这里）
+#   img/<课程名>/<hash>.<ext>      正文里引用的图片（按 URL 哈希命名，跨讲自动去重）
 #   .work/<课程名>/                爬取期间的中间产物，合成后整个删除
 # 全部用英文目录名，避免中文路径在跨平台/URL 场景下的编码麻烦。
 AUDIO_DIRNAME = 'audio'
 VIDEO_DIRNAME = 'video'
+IMG_DIRNAME = 'img'
 WORK_DIRNAME = '.work'
+
+# 抓正文外链资源（图片 / 内嵌视频）时带的请求头。极客的静态资源有 Referer 校验，
+# 不带的话会被 403。
+MEDIA_HEADERS = {
+    'Referer': 'https://time.geekbang.org/',
+    'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                   '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1361,12 +1373,192 @@ def _relocate_media_paths(fragment):
         return fragment
     fragment = (fragment
                 .replace(f'src="../../{AUDIO_DIRNAME}/', f'src="{AUDIO_DIRNAME}/')
-                .replace(f'src="../../{VIDEO_DIRNAME}/', f'src="{VIDEO_DIRNAME}/'))
+                .replace(f'src="../../{VIDEO_DIRNAME}/', f'src="{VIDEO_DIRNAME}/')
+                .replace(f'src="../../{IMG_DIRNAME}/', f'src="{IMG_DIRNAME}/')
+                .replace(f'poster="../../{IMG_DIRNAME}/', f'poster="{IMG_DIRNAME}/'))
     # lxml 序列化 src 时会把非 ASCII 路径百分号编码（如 课程 -> %E8%AF%BE...）。
     # 解码回原始文件名，使相对路径与磁盘上真实的中文文件名一致。
-    return re.sub(r'src="([^"]+)"',
-                  lambda m: 'src="' + unquote(m.group(1)) + '"',
+    # poster（视频封面）同理，它是正文内嵌视频本地化后才有的属性。
+    return re.sub(r'(src|poster)="([^"]+)"',
+                  lambda m: f'{m.group(1)}="{unquote(m.group(2))}"',
                   fragment)
+
+
+# ---------------------------------------------------------------------------
+# 正文媒体本地化：把文章 HTML 里引用的远程图片、内嵌视频抓成本地文件。
+#
+# 为什么要单独做这一层：课程级的音频（mp3）和视频（article_video_id -> mp4）走的是
+# spider 的独立链路，而**图文课正文里嵌的图片和视频不属于任何一条**，原来是把远程
+# URL 原样塞进 HTML。结果是离线打开一片空白；内嵌视频更惨，只留了个远程 m3u8，
+# 播不了就退化成 poster 那张静态图。
+#
+# 内嵌视频与课程级视频的关键差别：课程级是阿里云 AliyunVoDEncryption 私有加密
+# （TS 包级），必须让 Aliplayer 在 Chrome 里解密才能截获；而正文内嵌的基本是普通
+# HLS，m3u8 里没有 EXT-X-KEY，ffmpeg -c copy 直接就能合成 mp4。所以这里不需要
+# 起浏览器，ffmpeg 足够。
+# ---------------------------------------------------------------------------
+
+_IMG_EXTS = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp', '.ico')
+
+
+def _localize_image(url, file_dir, course_name):
+    """下载一张正文图片到 img/<课程名>/<url哈希>.<ext>，返回相对路径；失败返回 ''。
+
+    用 URL 的哈希命名，同一张图在几十讲里重复出现也只存一份，天然去重。
+    下载失败不抛异常、也不改原地址——页面照旧能联网看，只是离线缺这张。
+    """
+    u = html.unescape(url or '').strip()
+    if not u.startswith('http'):
+        return ''
+    ext = os.path.splitext(urlparse(u).path)[1].lower()
+    if ext not in _IMG_EXTS:
+        ext = '.jpg'
+    digest = hashlib.md5(u.encode('utf-8')).hexdigest()[:20]
+    safe_course = _safe_filename(course_name)
+    folder = os.path.join(file_dir, IMG_DIRNAME, safe_course)
+    dest = os.path.join(folder, digest + ext)
+    rel = f'../../{IMG_DIRNAME}/{safe_course}/{digest}{ext}'
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return rel
+    try:
+        os.makedirs(folder, exist_ok=True)
+        resp = requests.get(u, headers=MEDIA_HEADERS, timeout=30)
+        if resp.status_code == 200 and resp.content:
+            with open(dest, 'wb') as f:
+                f.write(resp.content)
+            return rel
+        logger.warning("正文图片下载失败（status %s）：%s", resp.status_code, u)
+    except Exception as exc:  # noqa: BLE001 - 单张图失败不该影响整讲落盘
+        logger.warning("正文图片下载异常（%s）：%s", exc, u)
+    return ''
+
+
+def _hls_to_mp4(url, dest):
+    """用 ffmpeg 把 HLS(m3u8) 直接合成 mp4。成功返回 True。
+
+    普通 HLS 用 -c copy 就够了（不重编码，快）；带标准 AES-128 的 ffmpeg 会自己
+    取 key，也能下。下不了的情况（阿里私有加密、鉴权失败）返回 False，由调用方
+    降级保留远程地址。
+    """
+    exe = find_ffmpeg()
+    if not exe:
+        logger.warning("找不到 ffmpeg，正文内嵌视频无法本地化：%s", url)
+        return False
+    cmd = [
+        exe, '-y', '-loglevel', 'error',
+        '-referer', 'https://time.geekbang.org/',
+        '-user_agent', MEDIA_HEADERS['User-Agent'],
+        '-i', url,
+        '-c', 'copy', '-bsf:a', 'aac_adtstoasc',
+        dest,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=1800)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("正文内嵌视频下载异常（%s）：%s", exc, url)
+        return False
+    if proc.returncode != 0 or not os.path.exists(dest) or os.path.getsize(dest) == 0:
+        tail = (proc.stderr or b'').decode('utf-8', 'replace').strip().splitlines()
+        logger.warning("正文内嵌视频下载失败（rc=%s）：%s | %s",
+                       proc.returncode, url, (tail[-1] if tail else ''))
+        try:
+            if os.path.exists(dest) and os.path.getsize(dest) == 0:
+                os.remove(dest)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _localize_embedded_video(url, file_dir, course_name, article_title, index):
+    """把一个正文内嵌视频抓成本地 mp4，返回相对路径；失败返回 ''。"""
+    u = html.unescape(url or '').strip()
+    if not u.startswith('http'):
+        return ''
+    safe_course = _safe_filename(course_name)
+    safe_title = _safe_filename(article_title)
+    folder = os.path.join(file_dir, VIDEO_DIRNAME, safe_course)
+    # 加 __emb<n> 后缀，避免和课程级视频（<讲标题>.mp4）撞名
+    name = f'{safe_title}__emb{index}.mp4'
+    dest = os.path.join(folder, name)
+    rel = f'../../{VIDEO_DIRNAME}/{safe_course}/{name}'
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return rel
+    os.makedirs(folder, exist_ok=True)
+    if '.m3u8' in u.lower():
+        ok = _hls_to_mp4(u, dest)
+    else:
+        # 直接给 mp4 的情况：普通下载
+        try:
+            resp = requests.get(u, headers=MEDIA_HEADERS, timeout=120, stream=True)
+            ok = resp.status_code == 200
+            if ok:
+                with open(dest, 'wb') as f:
+                    for chunk in resp.iter_content(1 << 16):
+                        if chunk:
+                            f.write(chunk)
+                ok = os.path.getsize(dest) > 0
+            else:
+                logger.warning("正文内嵌 mp4 下载失败（status %s）：%s", resp.status_code, u)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("正文内嵌 mp4 下载异常（%s）：%s", exc, u)
+            ok = False
+    return rel if ok else ''
+
+
+def _localize_content_media(content, file_dir, course_name, article_title):
+    """正文 HTML 里的远程图片 / 内嵌视频 → 本地文件 + 相对路径。
+
+    相对路径统一写成 `../../<dir>/<课程名>/<file>`（以 .work/<课程名>/ 为基准），
+    合成到根目录时由 _relocate_media_paths 去掉 `../../`。
+    任何一项失败都保持原样，不破坏页面结构。
+    """
+    if not content or not file_dir:
+        return content
+
+    # —— 1. 图片（含 <figure> 里的图，一律按 src 处理）——
+    def _img_repl(m):
+        whole, src = m.group(0), m.group(1)
+        rel = _localize_image(src, file_dir, course_name)
+        if not rel:
+            return whole
+        return whole.replace(f'src="{src}"', f'src="{rel}"')
+
+    content = re.sub(r'<img\b[^>]*\bsrc="([^"]+)"[^>]*>', _img_repl, content)
+
+    # —— 2. 内嵌视频 ——
+    counter = [0]
+
+    def _video_repl(m):
+        attrs, inner = m.group(1), m.group(2)
+        src_m = re.search(r'\bsrc="([^"]+)"', attrs)
+        if not src_m:
+            src_m = re.search(r'<source\b[^>]*\bsrc="([^"]+)"', inner)
+        if not src_m:
+            return m.group(0)
+        src = src_m.group(1)
+        if not src.startswith('http'):
+            return m.group(0)          # 已经是本地路径，别重复处理
+        counter[0] += 1
+        rel = _localize_embedded_video(src, file_dir, course_name, article_title, counter[0])
+        if not rel:
+            return m.group(0)          # 抓不到就保留远程流，联网时还能播
+        new_attrs = attrs.replace(f'src="{src}"', f'src="{rel}"')
+        # poster 也一起本地化，否则离线时视频区是块空白
+        pm = re.search(r'poster="([^"]+)"', new_attrs)
+        if pm and pm.group(1).startswith('http'):
+            prel = _localize_image(pm.group(1), file_dir, course_name)
+            if prel:
+                new_attrs = new_attrs.replace(f'poster="{pm.group(1)}"', f'poster="{prel}"')
+        # 去掉 <source> 子标签：浏览器会优先选 source，留着就等于还用远程流
+        inner = re.sub(r'<source\b[^>]*>\s*', '', inner)
+        # 正文里的 <video> 常常没写 controls，点上去没反应，补一个
+        if 'controls' not in new_attrs:
+            new_attrs = ' controls' + new_attrs
+        return f'<video{new_attrs}>{inner}</video>'
+
+    content = re.sub(r'<video\b([^>]*)>([\s\S]*?)</video>', _video_repl, content)
+    return content
 
 
 def _drop_missing_video(fragment, output_dir):
@@ -1395,9 +1587,17 @@ def _finalize_course(work_dir, output_dir, course_name):
     work_dir：中间产物目录 <FILES_STORE>/.work/<课程名>/，含单讲 HTML、
               课程介绍.html、articles.json。合成后整个目录删除。
     output_dir：最终 HTML 的落盘目录（即 <FILES_STORE> 根目录）。
+
+    返回 True 表示确实合成出了 html；False 表示没合成（目录不存在＝已经合并过，
+    或一篇可收录的讲都没有）。调用方据此决定要不要记「已合并」。
     """
     work_dir = os.path.abspath(work_dir)
     output_dir = os.path.abspath(output_dir)
+
+    # 目录不存在 = 这门课已经合并过（合并后 .work/<课程名>/ 会被整个删掉）。
+    # 爬一门合一门之后，close_spider 的兜底遍历会再次走到这里，靠这句幂等退出。
+    if not os.path.isdir(work_dir):
+        return False
 
     # 课程介绍（作为右侧正文第一项，待遇与其它讲一致）
     intro = ''
@@ -1406,6 +1606,8 @@ def _finalize_course(work_dir, output_dir, course_name):
         try:
             with open(intro_path, encoding='utf-8') as f:
                 intro = _extract_intro_content(f.read())
+            # 课程介绍的配图也本地化了（../../img/...），合成到根目录要一起去前缀
+            intro = _relocate_media_paths(intro)
         except Exception as exc:  # noqa: BLE001
             logger.error("读取课程介绍失败（%s）：%s", intro_path, exc)
 
@@ -1432,11 +1634,14 @@ def _finalize_course(work_dir, output_dir, course_name):
             parts['audio'] = _relocate_media_paths(parts['audio'])
             parts['video'] = _drop_missing_video(_relocate_media_paths(parts['video']),
                                                  output_dir)
+            # 正文里的图片/内嵌视频同样带着 ../../ 前缀（以 .work/<课程名>/ 为基准），
+            # 合成到根目录后要去掉，否则指向 .work 的上一层、找不到文件。
+            parts['content'] = _relocate_media_paths(parts['content'])
             lectures.append(parts)
 
     if not lectures:
         logger.warning("课程「%s」没有可合成的讲，跳过", course_name)
-        return
+        return False
 
     lectures.sort(key=lambda l: _lecture_sort_key(l['title']))
     # 课程介绍置顶（刻意设计：即使极客官网把介绍放在课程外，我们也放在开篇词之前）
@@ -1462,15 +1667,30 @@ def _finalize_course(work_dir, output_dir, course_name):
             os.rmdir(work_root)
     except OSError as exc:
         logger.warning("删除中间产物目录失败（%s）：%s", work_dir, exc)
+    return True
 
 
 class CoursePipeline:
-    def __init__(self, file_dir):
+    def __init__(self, file_dir, spider=None, localize_media=True):
         self.file_dir = file_dir
+        self.spider = spider
+        self.localize_media = localize_media
 
     @classmethod
     def from_crawler(cls, crawler):
-        return cls(file_dir=crawler.settings.get('FILES_STORE'))
+        return cls(file_dir=crawler.settings.get('FILES_STORE'),
+                   spider=crawler.spider,
+                   localize_media=crawler.settings.getbool('LOCALIZE_CONTENT_MEDIA', True))
+
+    def _notify(self, method, *args):
+        """回调 spider 上的进度钩子；spider 没实现或报错都不影响落盘。"""
+        cb = getattr(self.spider, method, None)
+        if not cb:
+            return
+        try:
+            cb(*args)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("进度回调 %s 失败：%s", method, exc)
 
     # 解析item里的内容
     def process_item(self, item):
@@ -1481,8 +1701,13 @@ class CoursePipeline:
             folder_path = os.path.join(self.file_dir, WORK_DIRNAME, folder_name)
             os.makedirs(folder_path, exist_ok=True)
 
+            # 课程介绍里的讲师头像 / 封面 / 富文本配图同样是远程地址，一并本地化
+            body_html = _render_course_body(item)
+            if self.localize_media:
+                body_html = _localize_content_media(
+                    body_html, self.file_dir, item['course_name'], '课程介绍')
             html = _render_html(item['course_name'], item['course_name'],
-                                _render_course_body(item),
+                                body_html,
                                 course_id=item.get('course_id', ''))
             file_path = os.path.join(folder_path, '课程介绍.html')
             with open(file_path, 'w+', encoding='utf-8') as f:
@@ -1491,20 +1716,25 @@ class CoursePipeline:
                 logger.warning(
                     "课程「%s」的介绍内容为空（接口没返回 column_intro），"
                     "课程介绍.html 只有目录部分", item['course_name'])
+            # 课程介绍是合成页的置顶项：它落盘了，这门课才有资格「爬完即合并」。
+            self._notify('_on_course_intro_saved', item['course_name'])
         return item
 
 
 class ArticlePipeline:
-    def __init__(self, file_dir, spider=None):
+    def __init__(self, file_dir, spider=None, localize_media=True):
         self.file_dir = file_dir
         self.spider = spider      # 断点续爬：把「讲已落盘 / 视频结果」回报给 spider
+        self.localize_media = localize_media   # 正文图片/内嵌视频是否抓成本地
         # 本次爬到的课程（安全文件名），爬虫结束时统一合成 + 清理
         self._courses = set()
         self._course_ids = {}   # course_name -> set of article_id（写 articles.json 记录）
 
     @classmethod
     def from_crawler(cls, crawler):
-        return cls(file_dir=crawler.settings.get('FILES_STORE'), spider=crawler.spider)
+        return cls(file_dir=crawler.settings.get('FILES_STORE'),
+                   spider=crawler.spider,
+                   localize_media=crawler.settings.getbool('LOCALIZE_CONTENT_MEDIA', True))
 
     def _notify(self, method, *args):
         """回调 spider 上的进度钩子；spider 没实现或报错都不影响落盘。"""
@@ -1571,8 +1801,15 @@ class ArticlePipeline:
             comments_html = _render_comments(item.get('comments'), item.get('comments_essence'))
             file_path = os.path.join(self.file_dir, WORK_DIRNAME, course_name, f'{article_title}.html')
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            # 正文里的远程图片 / 内嵌视频先抓成本地文件，再把地址改写成相对路径。
+            # 不做这步，离线打开就是一片空白，内嵌视频只剩一张 poster 静态图。
+            content_html = item['article_content']
+            if self.localize_media:
+                content_html = _localize_content_media(
+                    item['article_content'], self.file_dir,
+                    item['course_name'], item['article_title'])
             html = _render_html(item['course_name'], item['article_title'],
-                                item['article_content'], audio_rel_path=audio_rel,
+                                content_html, audio_rel_path=audio_rel,
                                 video_rel_path=video_rel,
                                 comments_html=comments_html,
                                 cover_url=item.get('article_cover'),
