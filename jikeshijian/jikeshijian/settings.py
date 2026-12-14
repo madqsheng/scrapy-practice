@@ -100,6 +100,9 @@ FEED_EXPORT_ENCODING = "utf-8"
 # # 在settings.py中配置中间件
 DOWNLOADER_MIDDLEWARES = {
     'jikeshijian.middlewares.CustomHeadersMiddleware': 301,
+    # 560 > RetryMiddleware(550)：process_response 是逆序执行，560 先看到原始响应，
+    # 这样能在重试发生之前就把间隔调大。
+    'jikeshijian.middlewares.RateLimitGuardMiddleware': 560,
 }
 
 MY_COOKIE = 'acw_tc=276077c017972142490271937e588b8e5b962954aa5d4577f8cd25af6a2c46; gksskpitn=c1d723b3-83c1-4a38-bc1b-a322d7b9084b; Hm_lvt_022f847c4e3acd44d4a2481d9187f1e6=1797214249; HMACCOUNT=7BF93A1E450D4A06; Hm_lvt_59c4ff31a9ee6263811b23eb921a5083=1797214249; LF_ID=a465e6c-f20ee04-cf32a72-ff4bd91; GCID=2cd939f-cf4b9c6-9251212-e1bbb03; _c_WBKFRo=cExc6zRtY4oHyoNSXOhmUH1taKg28IxanwppbmaT; _nb_ioWEgULi=; gk_process_ev={%22count%22:2%2C%22utime%22:1797214262945%2C%22referrer%22:%22https://time.geekbang.org/%22%2C%22target%22:%22page_geektime_login%22%2C%22referrerTarget%22:%22page_geektime_login%22}; tfstk=gnLI3KVfVJ2C8WhKeJlZcg7ws9b5FfuqV71JiQUUwwQdPT9JIkSPUQe7PKJnZXAy8h9WNKXdzw8EP3_H7HzPLvbWwK7S3xuquBAhPaHq3FiBBKbhNuFdy8rtWs759rxVhEOhraHwSiKWiBvdjTDdJah1W_C5eaBR9fwOTOUdwyC8Bf1lBaed9kEtWs54ykpRyfOOI_QReLIK1CBGwaB-Zae1aD1JOVczENs7mnRdCzUJJ4jPhWBGss81OM6AXOaJTF1CAtdBul0M61Lw5iSaaAb9ihJd1ZgavZd62KtvEmrGRQKpEG9nIl6wXeAReMN8RCO1NiQRf7UJ1wXGXF_xkR1MXB-J-pN7y6Yeug6cfbUl4NLVDnpQZjAOJ_plmUk0-9dJiExVlVrdkCtJh3srfrWjnMZ71i451tls1uqlPJH8T8V_m7Sds63q1fw_qMCG1tls1RZlv1fp0fG_Cuf..; GRID=2cd939f-cf4b9c6-9251212-e1bbb03; GCESS=BggBAwoEAAAAAAEIbT4UAAAAAAAFBAAAAAAEBACNJwAJAQEHBFFoersDBEBQH2sNAQELAgYADAEBAgRAUB9rBgT2sNkn; __tea_cache_tokens_20000743={%22web_id%22:%227718976427655168262%22%2C%22user_unique_id%22:%221326701%22%2C%22timestamp%22:1797215854383%2C%22_type_%22:%22default%22}; Hm_lpvt_59c4ff31a9ee6263811b23eb921a5083=1797215854; Hm_lpvt_022f847c4e3acd44d4a2481d9187f1e6=1797215855; SERVERID=1fa1f330efedec1559b3abbcb6e30f50|1797215855|1797214249; ssxmod_itna=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFT8D0rTxt_QAqDsVexiNDAZ40iDCbnLxDoAuiq480jioBo_97GGRxPWf2GP2=KGe=8uAvAUzMMNFlIzO_D0aDmKDUZ0YwDiiTx0rD0eDPxDYDGRWD7PDoxDrkUYDjiEIz43pt84DKx0kDY5DwO4pDYPDWxDFWF04eiOvHbDDBri2eCwiDmRXeSfo04D1NnO5W4G1fD0H8m6XDDv9CT0A1t15owmwjR3DvxDkuUEh03upp/g_oHICFQGY8OxGY4=Am5QxGjG4lGeWKYQDtAhPQhwQG5lG9QxXQ4RAPt34DDcVeEFlwDaHMG5pm5ZehDMyCGoGziKtTkD4NnhtBrK/hiniHtbeHi4R0HeEPFGYer_mut3iFbW4vwYlv5TSdlAFn_Ci4b/vb_EDD; ssxmod_itna2=1-iqGx97PxgDyDuD4qeTeYTu4fOtxmgOxBP01DpxYK0CzDLxn_PGdNRFKz_T=tFT8D0rTxt_QY4DW_YY8OTvQOtr5XQVefE2xACoYD'
@@ -223,12 +226,20 @@ ARTICLE_DATA = {
     "is_freelyread": 'true'
 }
 
-DOWNLOAD_DELAY = 10  # 设置下载延迟为10秒（正文接口有限流，放慢避免触发 X-GEEK-WARN: rate limit）
-CONCURRENT_REQUESTS = 1  # 设置同时只有一个请求
-RANDOMIZE_DOWNLOAD_DELAY = True  # 启用随机下载延迟（实际间隔 5~15 秒）
-AUTOTHROTTLE_ENABLED = True  # 根据服务器延迟自动调速，遇到限流更温和
-AUTOTHROTTLE_START_DELAY = 10
-AUTOTHROTTLE_MAX_DELAY = 60
+DOWNLOAD_DELAY = 4  # 相邻请求的基础间隔（RANDOMIZE 后实际 2~6 秒）
+CONCURRENT_REQUESTS = 2  # 允许两个请求同时在飞：一个慢请求不再堵住整条队列
+RANDOMIZE_DOWNLOAD_DELAY = True  # 随机化间隔（0.5~1.5 倍），避免固定节奏像脚本
+
+# 不用 AutoThrottle：它按「响应延迟」调速，而撞限流时服务器是秒回的（451/429 几乎
+# 零延迟），它反而会判定「服务器很快」继续加速，方向和我们要的相反。
+# 改由 RateLimitGuardMiddleware 统一管：识别到限流信号就把间隔翻倍，连续正常后再慢慢降。
+AUTOTHROTTLE_ENABLED = False
+JK_MAX_DELAY = 180  # 退避上限（秒）
+JK_EASE_AFTER = 15  # 连续多少次正常响应后，把间隔降一档
+
+# 451 是极客时间的「请求过于频繁」，默认不在 Scrapy 的重试名单里，会被直接当失败丢掉。
+# 加进来后由 RetryMiddleware 重试，配合上面的间隔翻倍，重试不会立刻又撞一次。
+RETRY_HTTP_CODES = [500, 502, 503, 504, 522, 524, 408, 429, 451]
 # 设置日志级别
 # LOG_LEVEL = 'DEBUG'
 

@@ -1633,6 +1633,12 @@ class ArticlePipeline:
 
     def close_spider(self, spider):
         """爬虫结束时：把每门课的「课程介绍 + 全部讲」合成根目录 <课程名>.html，并清理中间产物。"""
+        # 抓视频用的 Chrome 是跨视频复用的，收尾时统一关掉（先关再合成，早点还内存）
+        try:
+            from jikeshijian.vod_grabber import close_browser
+            close_browser()
+        except Exception:  # noqa: BLE001 - 关不掉也不该影响合成
+            pass
         for course_name in sorted(self._courses):
             _finalize_course(
                 os.path.join(self.file_dir, WORK_DIRNAME, course_name),

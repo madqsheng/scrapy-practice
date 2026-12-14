@@ -8,6 +8,8 @@ from scrapy import signals
 # useful for handling different item types with a single interface
 from itemadapter import is_item, ItemAdapter
 
+import re
+
 
 class JikeshijianSpiderMiddleware:
     # Not all methods need to be defined. If a method is not defined,
@@ -151,6 +153,105 @@ class CustomHeadersMiddleware:
         # 统一在此补齐，所有请求都带，避免逐个请求漏加导致 400。
         request.headers['Origin'] = 'https://time.geekbang.org'
         request.headers['Accept'] = 'application/json, text/plain, */*'
+
+
+_LIMIT_HINT = re.compile(r"rate|limit|frequent|频繁|限制|降级|稍后", re.I)
+
+
+class RateLimitGuardMiddleware:
+    """把「服务器在限流我」翻译成「全局下载间隔往上调」。
+
+    为什么不用 Scrapy 自带的 AutoThrottle：它按**响应延迟**调速，而撞限流时服务器
+    是秒回的（451/429 几乎零延迟），AutoThrottle 会判定「服务器很快」从而继续加速，
+    方向和我们要的恰好相反。所以这里自己识别限流信号，只升不降地退避，连续正常
+    一段时间后再慢慢降回基线。
+
+    识别三个信号：HTTP 429/451、响应头 X-GEEK-WARN 里带 rate/limit 字样、
+    X-RateLimit-Remaining: 0。重试本身交给 RetryMiddleware（451/429 已加进
+    RETRY_HTTP_CODES），这里只负责把间隔调大，让重试别变成「立刻再撞一次」。
+    """
+
+    def __init__(self, base_delay, max_delay, ease_after):
+        self.base = float(base_delay)
+        self.delay = float(base_delay)
+        self.max = float(max_delay)
+        self.ease_after = max(1, int(ease_after))
+        self._ok_streak = 0
+        self._hits = 0
+
+    @classmethod
+    def from_crawler(cls, crawler):
+        s = crawler.settings
+        return cls(
+            base_delay=s.getfloat("DOWNLOAD_DELAY", 4.0),
+            max_delay=s.getfloat("JK_MAX_DELAY", 180.0),
+            ease_after=s.getint("JK_EASE_AFTER", 15),
+        )
+
+    # ---------- 信号识别 ----------
+    @staticmethod
+    def _reason(response):
+        if response.status in (429, 451):
+            return "HTTP %d" % response.status
+        warn = response.headers.get(b"X-GEEK-WARN")
+        if warn and _LIMIT_HINT.search(warn.decode("utf-8", "replace")):
+            return "X-GEEK-WARN: %s" % warn.decode("utf-8", "replace").strip()
+        rem = response.headers.get(b"X-RateLimit-Remaining")
+        if rem is not None and rem.strip() in (b"0", b"0.0"):
+            return "X-RateLimit-Remaining=0"
+        return None
+
+    # ---------- 主流程 ----------
+    def process_response(self, request, response, spider):
+        reason = self._reason(response)
+        if reason:
+            self._back_off(spider, reason)
+        elif 200 <= response.status < 300:
+            self._ease(spider)
+        return response
+
+    def _apply(self, spider):
+        """把当前间隔写到 downloader 的 slot 上（AutoThrottle 用的是同一套机制）。"""
+        try:
+            slots = spider.crawler.engine.downloader.slots
+        except Exception:  # noqa: BLE001 - 收尾阶段 engine 可能已拆掉
+            return
+        for slot in slots.values():
+            slot.delay = self.delay
+
+    def _back_off(self, spider, reason):
+        old = self.delay
+        self.delay = min(self.delay * 2.0, self.max)
+        self._ok_streak = 0
+        self._hits += 1
+        self._apply(spider)
+        try:
+            spider.crawler.stats.inc_value("jikeshijian/rate_limited")
+        except Exception:  # noqa: BLE001
+            pass
+        if self.delay > old:
+            spider.logger.warning(
+                "【限流】%s → 下载间隔 %.1fs 提高到 %.1fs（该请求由重试接手）",
+                reason, old, self.delay)
+        else:
+            spider.logger.warning(
+                "【限流】%s 仍在限流，间隔已是上限 %.0fs（累计 %d 次）。"
+                "继续硬跑只会加重风控，建议先停下来过一阵再继续。",
+                reason, self.delay, self._hits)
+
+    def _ease(self, spider):
+        if self.delay <= self.base:
+            return
+        self._ok_streak += 1
+        if self._ok_streak < self.ease_after:
+            return
+        self._ok_streak = 0
+        old = self.delay
+        self.delay = max(self.base, self.delay * 0.8)
+        self._apply(spider)
+        spider.logger.info("【限流】连续 %d 次正常响应，下载间隔 %.1fs 回落到 %.1fs",
+                           self.ease_after, old, self.delay)
+
         
         
         

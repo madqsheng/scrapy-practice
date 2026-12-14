@@ -10,7 +10,8 @@
 MSE 的**解密后**数据（SourceBuffer.appendBuffer 的参数，即 remux 后的 fMP4，
 视频/音频各一个 SourceBuffer），分别保存后用 ffmpeg 无损合并为最终 mp4。
 
-性能：每视频约 播放时长/4 + 启动开销（秒），全部 CPU 软解。
+性能：每视频约 播放时长/4 + 启动开销（秒），全部 CPU 软解。Chrome 实例跨视频复用，
+      启动开销只在第一次、以及每跑满 8 个视频重建时付出。
 """
 import json
 import os
@@ -114,32 +115,97 @@ def _ffmpeg_path():
     return find_ffmpeg()
 
 
-def _grab_in_browser(play_auth, video_id, timeout=600, playback_rate=4, definition=None):
-    """在 Chrome 里播放视频并截获解密后的 fMP4 数据。
+# ---- 浏览器会话复用 ---------------------------------------------------------
+# 每个视频新起一个 Chrome 要 6~10 秒（起进程、打开空白页、eval 两个 Aliplayer SDK），
+# 而抓一个 5 分钟的视频本身才 75 秒，这笔固定开销占一成以上。所以整个爬虫进程只保留
+# 一个 Chrome，每个视频开播前把页面状态清干净即可。
+_BROWSER = {"driver": None, "uses": 0, "fails": 0}
+_MAX_USES = 8    # 连跑 8 个视频重建一次，防 headless 长时间运行内存膨胀
+_MAX_FAILS = 2   # 连续失败 2 次说明驱动/页面已脏，重建
 
-    definition：GetPlayInfo 里最高画质的代号（LD/SD/HD/OD…）。Aliplayer 默认会按
-    网速自适应，很可能只拉到 540p；显式指定 definition + qualitySort=desc 才能锁住
-    最高画质（实测这门课 LD=540p、SD=720p、HD=1080p）。
-
-    返回 (ok, data_dict|msg)。data_dict = {sb1: bytes, sb2: bytes, log: [...], width, height}
-    """
-    HOOK = """
+_HOOK_JS = """
 window.__buffers = {};
 window.__plog = [];
-(function () {
+window.__sbSeq = 0;
+if (!window.__appendHooked) {
+  window.__appendHooked = true;
   var origAppend = SourceBuffer.prototype.appendBuffer;
   SourceBuffer.prototype.appendBuffer = function (data) {
     try {
       if (!this.__id) {
-        this.__id = 'sb' + (Object.keys(window.__buffers).length + 1);
+        window.__sbSeq += 1;
+        this.__id = 'sb' + window.__sbSeq;
         window.__buffers[this.__id] = [];
       }
       window.__buffers[this.__id].push(new Uint8Array(data));
     } catch (e) {}
     return origAppend.call(this, data);
   };
-})();
+}
 """
+
+# 复用同一个页面时，上一个视频的 player / MediaSource / __buffers 还挂在 window 上，
+# 不清掉会和这一次的数据混在一起（表现为 mp4 里前后两段不同内容，或时长翻倍）。
+_RESET_JS = """
+try { if (window.__player && window.__player.dispose) { window.__player.dispose(); } } catch (e) {}
+try { var old = document.getElementById('player-div'); if (old) { old.remove(); } } catch (e) {}
+try {
+  var vs = document.querySelectorAll('video');
+  for (var i = 0; i < vs.length; i++) {
+    vs[i].pause(); vs[i].removeAttribute('src'); vs[i].load();
+  }
+} catch (e) {}
+window.__player = null;
+window.__out = null;
+window.__buffers = {};
+window.__plog = [];
+window.__sbSeq = 0;
+return 'reset';
+"""
+
+
+def close_browser():
+    """关闭并丢弃缓存的 Chrome。爬虫收尾、或连续失败时调用。"""
+    d = _BROWSER.get("driver")
+    _BROWSER["driver"] = None
+    _BROWSER["uses"] = 0
+    _BROWSER["fails"] = 0
+    if d is not None:
+        try:
+            d.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mark_browser(ok):
+    """记一次使用结果；跑满次数或连续失败就主动回收。"""
+    if ok:
+        _BROWSER["uses"] += 1
+        _BROWSER["fails"] = 0
+        if _BROWSER["uses"] >= _MAX_USES:
+            print("  浏览器已连跑 %d 个视频，重建一次以释放内存" % _BROWSER["uses"], flush=True)
+            close_browser()
+    else:
+        _BROWSER["fails"] += 1
+        if _BROWSER["fails"] >= _MAX_FAILS:
+            print("  视频连续抓取失败，重建浏览器实例", flush=True)
+            close_browser()
+
+
+def _ensure_driver():
+    """取一个可用的 Chrome：有缓存就探活复用，没有才完整新建。
+
+    调用方负责在调用前屏蔽本机代理（见 _shield_local_connection）：本机全局代理会
+    劫持 chromedriver 的环回请求，症状是每个命令都 `unhandled request`。
+    """
+    d = _BROWSER.get("driver")
+    if d is not None:
+        try:
+            d.execute_script("return 1")   # 探活：驱动可能已被系统或手动关掉
+            return d
+        except Exception:  # noqa: BLE001
+            close_browser()
+
     opts = Options()
     opts.add_argument("--headless=new")
     opts.add_argument("--disable-gpu")
@@ -151,22 +217,15 @@ window.__plog = [];
         "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
 
-    # 本机全局代理会劫持 selenium -> 127.0.0.1:chromedriver 的请求（症状：unhandled request），
-    # 先把代理变量摘掉；同时禁用 Selenium Manager 的联网核对，避免无谓的分钟级卡顿。
-    saved_proxy = _shield_local_connection()
     os.environ.setdefault("SE_OFFLINE", "true")
     os.environ.setdefault("SE_AVOID_STATS", "true")
     chrome_exe, _ = _chrome_version()
     if chrome_exe:
         opts.binary_location = chrome_exe
     drv = _cached_chromedriver()
+    driver = webdriver.Chrome(options=opts, service=Service(drv) if drv else Service())
     try:
-        driver = webdriver.Chrome(options=opts, service=Service(drv) if drv else Service())
-    except Exception:  # noqa: BLE001 - 起不来就把代理恢复回去，别污染后续流程
-        _restore_proxy_env(saved_proxy)
-        raise
-    try:
-        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": HOOK})
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": _HOOK_JS})
         driver.get("https://example.com/")
         time.sleep(2)
 
@@ -177,7 +236,40 @@ window.__plog = [];
         driver.execute_script(js1)
         driver.execute_script(js2)
         if driver.execute_script("return typeof Aliplayer;") != "function":
-            return False, "Aliplayer 加载失败"
+            raise RuntimeError("Aliplayer 加载失败")
+    except Exception:
+        try:
+            driver.quit()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    _BROWSER["driver"] = driver
+    _BROWSER["uses"] = 0
+    _BROWSER["fails"] = 0
+    return driver
+
+
+def _grab_in_browser(play_auth, video_id, timeout=600, playback_rate=4, definition=None):
+    """在 Chrome 里播放视频并截获解密后的 fMP4 数据。
+
+    definition：GetPlayInfo 里最高画质的代号（LD/SD/HD/OD…）。Aliplayer 默认会按
+    网速自适应，很可能只拉到 540p；显式指定 definition + qualitySort=desc 才能锁住
+    最高画质（实测这门课 LD=540p、SD=720p、HD=1080p）。
+
+    返回 (ok, data_dict|msg)。data_dict = {sb1: bytes, sb2: bytes, log: [...], width, height}
+    """
+    # 本机全局代理会劫持 selenium -> 127.0.0.1:chromedriver 的请求（症状：unhandled
+    # request）。抓取期间是同步阻塞的，摘掉代理不影响 Scrapy 的请求，结束后恢复。
+    saved_proxy = _shield_local_connection()
+    try:
+        try:
+            driver = _ensure_driver()
+        except Exception as exc:  # noqa: BLE001 - 浏览器起不来记一次失败，别让整门课挂掉
+            _mark_browser(False)
+            return False, "浏览器启动失败: %s" % exc
+
+        # 清掉上一个视频的 player / MediaSource / 缓冲，避免和这一次的数据混在一起
+        driver.execute_script(_RESET_JS)
 
         # 强制最高清晰度：definition 指定档位，qualitySort=desc 让播放器按画质降序
         # 优先；autoSize 关掉，避免容器尺寸反过来影响选档。播放中 Aliplayer 还有
@@ -206,7 +298,15 @@ window.__plog = [];
         return 'init';
         """ % json.dumps(cfg)
         driver.execute_script(init)
-        time.sleep(4)
+        # 等播放器真正 ready（复用时通常 1~2 秒就绪，首次或网络慢时更久）。原来固定
+        # sleep(4) 就是在等这一下，改成等事件能省 2 秒，也不用赌 4 秒够不够。
+        ready_deadline = time.time() + 12
+        while time.time() < ready_deadline:
+            if "ready" in (driver.execute_script(
+                    "return JSON.stringify(window.__plog||[]);") or ""):
+                break
+            time.sleep(0.4)
+        time.sleep(1)   # 给 video 元素挂载和首个分片请求留点余量
         # 静音 + 倍速：静音避免 headless 环境下的音频节流，倍速决定抓取耗时（时长/倍速）。
         # Aliplayer 切换清晰度/起播时会把 playbackRate 重置回 1，所以轮询里要反复校准。
         _RATE_JS = ("try{var v=document.querySelector('video'); if(v){"
@@ -242,8 +342,10 @@ window.__plog = [];
         log = driver.execute_script("return JSON.stringify(window.__plog);")
         keys = driver.execute_script("return Object.keys(window.__buffers);")
         if any("error" in k for k in json.loads(log or "[]")):
+            _mark_browser(False)
             return False, f"播放器报错: {log}"
         if len(keys) < 2:
+            _mark_browser(False)
             return False, f"未收集到完整音视频数据 (buffers={keys}, log={log})"
 
         data = {}
@@ -264,13 +366,17 @@ window.__plog = [];
             data[key] = bytes(buf)
         if seen_w and seen_h:
             print(f"  播放器实际画质 {seen_w}x{seen_h}", flush=True)
+        _mark_browser(True)
         return True, {"buffers": data, "log": log, "width": seen_w, "height": seen_h}
+    except Exception:
+        # 驱动级异常（浏览器崩溃、连接断开）：丢掉这个实例、下次重建，
+        # 否则后面每个视频都会在同一条坏连接上失败。
+        close_browser()
+        raise
     finally:
-        try:
-            driver.quit()
-        finally:
-            # 整个会话期间都要屏蔽代理（每条命令都走 127.0.0.1），结束后再恢复
-            _restore_proxy_env(saved_proxy)
+        # 浏览器留着给下一个视频复用（省掉起进程 + 加载 SDK 的 6~10 秒），
+        # 这里只把代理恢复回去，别让 Scrapy 的后续请求走错路。
+        _restore_proxy_env(saved_proxy)
 
 
 def _probe_streams(path):
