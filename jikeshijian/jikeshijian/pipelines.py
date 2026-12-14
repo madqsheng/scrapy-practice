@@ -459,6 +459,18 @@ __COMMENTS__
     var ms = document.querySelectorAll('.audio .rate-menu.open');
     for(var q=0;q<ms.length;q++) ms[q].classList.remove('open');
   });
+  // 同一页只允许一个音视频在播：任一媒体开始播放时，暂停其它的。
+  // （合成阅读器里一页含几十讲的音频，不互斥就会出现两篇同时出声。）
+  document.addEventListener('play', function(e){
+    var el = e.target;
+    if(!el || (el.tagName !== 'AUDIO' && el.tagName !== 'VIDEO')) return;
+    var all = document.querySelectorAll('audio, video');
+    for(var i=0;i<all.length;i++){
+      if(all[i] !== el && !all[i].paused){
+        try{ all[i].pause(); }catch(err){}
+      }
+    }
+  }, true);
   // 评论区「最新 / 精选」切换
   var cmtTabs = document.querySelectorAll('.comments-tabs .tab');
   for(var t=0; t<cmtTabs.length; t++){
@@ -862,18 +874,25 @@ body{margin:0;}
 /* 课程介绍单列一项 */
 .sb-intro .sb-item{padding-left:18px;font-weight:600;}
 .main{flex:1;min-width:0;padding:40px 40px 96px;}
-/* 正文两侧的翻页按钮：固定垂直居中，贴在正文区左右边缘（仿极客时间） */
+/* 正文两侧的翻页按钮：固定垂直居中，紧贴正文栏两侧（仿极客时间）。
+   位置必须按正文栏算，不能贴视口边：正文栏 max-width:860 在 .main 内居中，
+   面板左边缘 = 320(侧栏) + max(40, (100vw - 320 - 860)/2)，
+   按钮再往外只留 8px 间隙；窗口太窄时退回 max() 的保底值，避免跑到屏幕外。 */
 .page-turn{position:fixed;top:50%;transform:translateY(-50%);z-index:40;
-  width:46px;height:46px;border-radius:50%;border:1px solid rgba(0,0,0,.06);
-  background:rgba(255,255,255,.9);box-shadow:0 2px 12px rgba(0,0,0,.1);
-  color:#9a9a9a;font-size:26px;line-height:1;cursor:pointer;user-select:none;
+  width:38px;height:38px;border-radius:50%;border:1px solid rgba(0,0,0,.06);
+  background:rgba(255,255,255,.92);box-shadow:0 2px 12px rgba(0,0,0,.1);
+  color:#9a9a9a;font-size:23px;line-height:1;cursor:pointer;user-select:none;
   display:flex;align-items:center;justify-content:center;
   transition:background .15s,color .15s,box-shadow .15s,opacity .15s;}
 .page-turn:hover{background:#fff;color:#FF6A00;box-shadow:0 3px 16px rgba(0,0,0,.16);}
 .page-turn:disabled{opacity:.28;cursor:default;box-shadow:none;}
-.page-turn:disabled:hover{background:rgba(255,255,255,.9);color:#9a9a9a;box-shadow:none;}
-.page-turn.prev{left:336px;}   /* 侧栏 320px + 16px 间距 */
-.page-turn.next{right:24px;}
+.page-turn:disabled:hover{background:rgba(255,255,255,.92);color:#9a9a9a;box-shadow:none;}
+.page-turn.prev{
+  left:max(324px, calc((100vw - 1180px)/2 + 274px));
+}
+.page-turn.next{
+  right:max(20px, calc((100vw - 1180px)/2 - 46px));
+}
 .lecture-panel{
   --bg:#fff;--text:#1f2328;--muted:#8a8a8a;--code-bg:#f6f8fa;
   --border:#e5e5e5;--accent:#FF6A00;
@@ -900,9 +919,19 @@ _COURSE_LAYOUT_JS = """<script>
     var t = items[i] ? items[i].querySelector('.t') : null;
     return t ? t.textContent.trim() : '';
   }
+  // 切讲时把所有音视频停掉：面板只是被 hidden（display:none），
+  // 并不会自动暂停播放，不显式 pause 就会「翻到下一篇，上一篇还在响」。
+  function stopAllMedia(except){
+    var ms = document.querySelectorAll('audio, video');
+    for(var i=0;i<ms.length;i++){
+      if(except && ms[i] === except) continue;
+      try{ ms[i].pause(); }catch(e){}
+    }
+  }
   function show(idx){
     idx = Math.max(0, Math.min(items.length - 1, idx));
     cur = idx;
+    stopAllMedia(null);                 // 换讲先停播，避免上一篇的声音跟过来
     for(var i=0;i<panels.length;i++) panels[i].hidden = (i !== idx);
     for(var j=0;j<items.length;j++) items[j].classList.toggle('active', j === idx);
     // 侧边翻页按钮：到头置灰，tooltip 显示目标讲标题
