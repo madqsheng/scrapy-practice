@@ -1,4 +1,5 @@
 import os
+import re
 import scrapy
 import json
 import time
@@ -13,6 +14,11 @@ from jikeshijian.pipelines import _safe_filename, VIDEO_DIRNAME, WORK_DIRNAME
 # course_index.json）。优先用它离线解析课名，不再依赖运行时接口；索引缺失时才回退到
 # learn/product + product_list 运行时解析。
 _INDEX_PATH = Path(__file__).resolve().parent.parent / 'course_index.json'
+
+# 课程名比对时忽略的字符：半角/全角/不换行空格等所有空白。
+# 从网页复制课名常多出或漏掉空格（「MySQL 实战 45 讲」vs 索引「MySQL实战45讲」），
+# 直接等值比较会静默跳过，所以索引匹配隔着一层「去空白」的兜底。
+_WS_RE = re.compile(r'[\s\u3000\u00a0]+')
 
 
 class JkArticleSpider(scrapy.Spider):
@@ -359,13 +365,32 @@ class JkArticleSpider(scrapy.Spider):
     def _resolve_offline(self, wanted, resolver):
         """用离线索引解析指定课程名，直接拿到 id 下发，不发任何查目录的网络请求。
         wanted 为 None 表示全部/limit 模式（不应走到这里）。"""
-        wanted_set = {str(w).strip() for w in wanted} if wanted else set()
+        # 去重但保持 settings.MY_COURSES 里的顺序（原来用 set，爬取顺序是随机的，
+        # 看日志时不好对账）
+        names = list(dict.fromkeys(str(w).strip() for w in wanted)) if wanted else []
+        # 兜底表：去掉所有空白后再比一次，容忍「多/少空格」的写法差异
+        by_norm = {}
+        for t in resolver:
+            by_norm.setdefault(_WS_RE.sub('', t), t)
+
+        def _lookup(name):
+            """返回 ((id, 标题), 是否靠去空白兜底命中)。"""
+            if name in resolver:
+                return resolver[name], False
+            t = by_norm.get(_WS_RE.sub('', name))
+            if t:
+                return resolver[t], True
+            return None, False
+
         resolved = []
         missing = []
-        for name in wanted_set:
-            if name in resolver:
-                cid, title = resolver[name]
+        for name in names:
+            hit, via_norm = _lookup(name)
+            if hit:
+                cid, title = hit
                 resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}})
+                if via_norm:
+                    self.logger.info("课程「%s」忽略空格差异后匹配到索引标题「%s」", name, title)
             else:
                 missing.append(name)
         # 直接指定 id 的，追加（按 id 去重，避免 EXTRA 把同名不同写法映射成同一门重复爬）

@@ -130,14 +130,70 @@ MY_PRODUCT_DATA = {
 #   scrapy crawl jk -a rebuild_index=1 即可重建刷新。
 # - 为空列表时，回退到命令行的 -a limit= / 全部 模式；也可用 -a courses="A,B" 临时指定。
 # 优先级：-a courses  >  -a limit  >  MY_COURSES  >  全部。
-MY_COURSES = ["Harness Agent 脚手架实战课", "AI Agent 系统设计面试现场", 
-              "DeepSeek Harness 极简入门", "Claude Code 工程化实战",
-              "生产级 Agent 排雷实战", "AI Agent智能体实战课", "MCP & A2A 前沿实战", 
-              "Agent 设计模式之美", "Claude Code 企业级全链路开发实战", "RAG快速开发实战",
-              "LangChain实战课","强化学习快速入门与实战","DeepSeek Harness 前沿工程实践",
-              "Agent 驾驭工程之美","人人都是prompt工程师","Agent Skill 重构传统 SOP",
-              "Claude Code 企业级全链路开发实战","从 0 开始构建 Agent Harness","FDE 业务落地实战",
-              ""]
+#
+# 下面 49 门是「真正要下的」清单（2026-12-14 更新）。标题已按 course_index.json
+# 校正为规范写法——所以会出现「MySQL实战45讲」「从0开始学架构」这种和网页复制版
+# 空格不一致的情况，那是索引里的原名，不是笔误。爬虫比对课名时也会忽略空格差异
+# （见 jk_article._resolve_offline 的 by_norm 兜底），两边写哪种都能匹配上。
+# 更新中/未完结的课不用管：有多少章节就下多少，增量模式下次再补。
+MY_COURSES = [
+    # —— Agent / 大模型工程 ——
+    "智能语音 Agent 开发实战",
+    "Agent 安全工程化实战",
+    "Claude Code 工程化实战",
+    "ChatGPT和预训练模型实战课",
+    "LangChain实战课",
+    "AI大模型系统实战",
+    "AI 原生开发工作流实战",
+    "DeepSeek 应用开发实战",
+    "AI 大模型实战高手课",
+    "Claude Code 企业级全链路开发实战",
+    "MCP & A2A 前沿实战",
+    "Agent 设计模式之美",
+    "从 0 开始构建 Agent Harness",
+    "RAG快速开发实战",
+    "Claude Code 企业级老项目改造实战",
+    "人人都用得上的 AI 量化思维课",
+    "FDE 业务落地实战",
+    "AI Agent 系统设计面试现场",
+    "OpenClaw 核心原理与实战",
+    "Agent 驾驭工程之美",
+    "强化学习快速入门与实战",
+    "DeepSeek Harness 前沿工程实践",
+    "自进化 Agent 工程实战",
+    "生产级 Agent 排雷实战",
+    "生产级 Agent 框架设计与实现",
+    "Codex 与 LLM 量化交易实战课",
+    "Agent Skill 重构传统 SOP",
+    "大模型微调实践课",
+    "具身智能从原理到真机实战",
+    "AI 产品力实战课",
+
+    # —— 通识 / 基础 ——
+    "AI技术内参",
+    "人工智能基础课",
+    "AI大模型之美",
+
+    # —— 后端 / 架构 / 算法 ——
+    "MySQL实战45讲",
+    "左耳听风",
+    "从0开始学架构",
+    "深入浅出区块链",
+    "说透区块链",
+    "趣谈网络协议",
+    "郭东白的架构课",
+    "深入剖析Kubernetes",
+    "算法面试通关40讲",
+
+    # —— 产品 / 表达 / 生活 ——
+    "硅谷产品实战36讲",
+    "摄影入门课",
+    "视觉笔记入门课",
+    "人人都用得上的写作课",
+    "手把手教你玩音乐",
+    "手机摄影",
+    "给程序员的写作课",
+]
 
 # 直接指定课程 id（绕过名称解析）。用于「VIP 可看但 product_list 目录翻不到」的
 # 课程：从浏览器课程页 URL（.../column/intro/<id> 或 .../course/intro/<id>）拿到 id 填这里。
