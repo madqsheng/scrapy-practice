@@ -236,6 +236,14 @@ DOWNLOAD_DELAY = 4  # 相邻请求的基础间隔（RANDOMIZE 后实际 2~6 秒�
 CONCURRENT_REQUESTS = 2  # 允许两个请求同时在飞：一个慢请求不再堵住整条队列
 RANDOMIZE_DOWNLOAD_DELAY = True  # 随机化间隔（0.5~1.5 倍），避免固定节奏像脚本
 
+# 调度队列改回 FIFO（先进先出）。Scrapy 2.20 起默认是 LIFO
+# （SCHEDULER_MEMORY_QUEUE = scrapy.squeues.LifoMemoryQueue），后下发的请求先出队，
+# 结果 53 门课是按 MY_COURSES 倒序爬的：最后一门「给程序员的写作课」反而第一个跑。
+# 改成 FIFO 后，出队顺序 = 下发顺序 = MY_COURSES 里的书写顺序。
+# 磁盘队列同步改（仅在启用 JOBDIR 时用到，保持两者一致，避免续跑时又变回倒序）。
+SCHEDULER_MEMORY_QUEUE = "scrapy.squeues.FifoMemoryQueue"
+SCHEDULER_DISK_QUEUE = "scrapy.squeues.PickleFifoDiskQueue"
+
 # 不用 AutoThrottle：它按「响应延迟」调速，而撞限流时服务器是秒回的（451/429 几乎
 # 零延迟），它反而会判定「服务器很快」继续加速，方向和我们要的相反。
 # 改由 RateLimitGuardMiddleware 统一管：识别到限流信号就把间隔翻倍，连续正常后再慢慢降。

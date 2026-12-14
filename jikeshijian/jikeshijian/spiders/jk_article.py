@@ -526,7 +526,13 @@ class JkArticleSpider(scrapy.Spider):
         yield from self._emit_courses(resolved_courses)
 
     def _emit_courses(self, courses):
-        for course in courses:
+        # 让爬取顺序 = 名单顺序（settings.MY_COURSES 的书写顺序）。
+        # 手段是调度优先级：第 1 门课的课程级请求 priority=0，第 2 门 -1，第 3 门 -2……
+        # 而由课程页派生的正文/评论/播放凭证等请求默认 priority=0，永远高于后面课程的
+        # 负数优先级。于是「当前这门课的全部讲」会先跑完，才轮到下一门。
+        # 不改变任何请求的数量和间隔，只是重排顺序，因此不影响总耗时。
+        for rank, course in enumerate(courses):
+            prio = -rank
             # 课程介绍：独立请求按 cid 现取（离线索引里没有介绍内容）。
             # 与文章列表互不阻塞：介绍请求失败只影响「课程介绍.html」，正文照常抓。
             yield scrapy.Request(
@@ -537,12 +543,13 @@ class JkArticleSpider(scrapy.Spider):
                 body=json.dumps({"cid": int(course['id'])}),
                 callback=self.parse_course_intro,
                 errback=self.parse_course_intro_err,
+                priority=prio,
                 meta={'course': course}
             )
-            yield from self._emit_articles(course)
+            yield from self._emit_articles(course, priority=prio)
 
-    def _emit_articles(self, course):
-        """下发某门课的「文章列表」请求。"""
+    def _emit_articles(self, course, priority=0):
+        """下发某门课的「文章列表」请求。priority 由 _emit_courses 按课程顺序给定。"""
         self.settings['COURSE_DATA']['cid'] = str(course['id'])
         Referer = 'https://time.geekbang.org/column/intro/{}?tab=catalog'.format(
             course['id'])
@@ -552,6 +559,7 @@ class JkArticleSpider(scrapy.Spider):
             headers={'Referer': Referer},
             body=json.dumps(self.settings['COURSE_DATA']),
             callback=self.parse_course,
+            priority=priority,
             meta={
                 'course_id': course['id'],
                 'course_name': course['title']
