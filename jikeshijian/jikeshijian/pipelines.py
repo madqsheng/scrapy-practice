@@ -1383,21 +1383,23 @@ def _extract_intro_content(html_text):
     return _outer_html(content[0]) if content else ''
 
 
-def _relocate_media_paths(fragment):
+def _relocate_media_paths(fragment, category=''):
     """把音频/视频片段里的相对路径，从「中间产物基准」改写成「最终 HTML 基准」。
 
-    单讲 HTML 位于 <FILES_STORE>/.work/<课程名>/，那里的音视频路径要写成
-    `../../audio/<课程名>/xxx` 才能找到文件；合成后的 <课程名>.html 位于
-    <FILES_STORE>/ 根目录，正确路径是 `audio/<课程名>/xxx`。合成时把片段里
-    的 `../../` 前缀去掉，保证相对路径在最终文档里仍然指向同一个文件。
+    单讲 HTML 位于 <FILES_STORE>/.work/<课程名>/，那里的媒体路径写成
+    `../../audio/<课程名>/xxx` 才能找到文件。合成后的 HTML 位置因分类而异：
+      - 图文课：<FILES_STORE>/<分类>/<课程名>.html -> `../audio/<课程名>/xxx`（多一层）
+      - 视频课/未分类：<FILES_STORE>/<课程名>.html -> `audio/<课程名>/xxx`（去前缀）
+    所以把 `../../` 前缀替换成 `../`（有分类）或去掉（无分类）。
     """
     if not fragment:
         return fragment
+    pre = '../' if category else ''
     fragment = (fragment
-                .replace(f'src="../../{AUDIO_DIRNAME}/', f'src="{AUDIO_DIRNAME}/')
-                .replace(f'src="../../{VIDEO_DIRNAME}/', f'src="{VIDEO_DIRNAME}/')
-                .replace(f'src="../../{IMG_DIRNAME}/', f'src="{IMG_DIRNAME}/')
-                .replace(f'poster="../../{IMG_DIRNAME}/', f'poster="{IMG_DIRNAME}/'))
+                .replace(f'src="../../{AUDIO_DIRNAME}/', f'src="{pre}{AUDIO_DIRNAME}/')
+                .replace(f'src="../../{VIDEO_DIRNAME}/', f'src="{pre}{VIDEO_DIRNAME}/')
+                .replace(f'src="../../{IMG_DIRNAME}/', f'src="{pre}{IMG_DIRNAME}/')
+                .replace(f'poster="../../{IMG_DIRNAME}/', f'poster="{pre}{IMG_DIRNAME}/'))
     # lxml 序列化 src 时会把非 ASCII 路径百分号编码（如 课程 -> %E8%AF%BE...）。
     # 解码回原始文件名，使相对路径与磁盘上真实的中文文件名一致。
     # poster（视频封面）同理，它是正文内嵌视频本地化后才有的属性。
@@ -1629,15 +1631,16 @@ def _drop_missing_video(fragment, output_dir):
     if not m:
         return fragment
     rel = unquote(m.group(1))
-    disk_path = os.path.join(output_dir, *[p for p in rel.split('/') if p])
+    disk_path = os.path.join(output_dir, *[p for p in rel.split('/') if p and p != '..'])
     if os.path.exists(disk_path):
         return fragment
     logger.warning("视频文件缺失，已从合成页里移除该播放器：%s", rel)
     return ''
 
 
-def _finalize_course(work_dir, output_dir, course_name):
-    """把「课程介绍 + 全部讲」合成 <FILES_STORE>/<课程名>.html，并删除中间产物。
+def _finalize_course(work_dir, output_dir, course_name, category=''):
+    """把「课程介绍 + 全部讲」合成 <FILES_STORE>/<分类>/<课程名>.html（图文课）
+    或 <FILES_STORE>/<课程名>.html（视频课/未分类），并删除中间产物。
 
     work_dir：中间产物目录 <FILES_STORE>/.work/<课程名>/，含单讲 HTML、
               课程介绍.html、articles.json。合成后整个目录删除。
@@ -1662,7 +1665,7 @@ def _finalize_course(work_dir, output_dir, course_name):
             with open(intro_path, encoding='utf-8') as f:
                 intro = _extract_intro_content(f.read())
             # 课程介绍的配图也本地化了（../../img/...），合成到根目录要一起去前缀
-            intro = _relocate_media_paths(intro)
+            intro = _relocate_media_paths(intro, category)
         except Exception as exc:  # noqa: BLE001
             logger.error("读取课程介绍失败（%s）：%s", intro_path, exc)
 
@@ -1686,12 +1689,12 @@ def _finalize_course(work_dir, output_dir, course_name):
             # 视频课有的讲正文是空的（只有视频），不能再以「正文非空」作为收录条件
             # 单讲 HTML 的音视频路径以 .work/<课程名>/ 为基准，合成后 HTML
             # 在 FILES_STORE 根目录，需要把 ../../ 前缀去掉才指向同一文件。
-            parts['audio'] = _relocate_media_paths(parts['audio'])
-            parts['video'] = _drop_missing_video(_relocate_media_paths(parts['video']),
+            parts['audio'] = _relocate_media_paths(parts['audio'], category)
+            parts['video'] = _drop_missing_video(_relocate_media_paths(parts['video'], category),
                                                  output_dir)
             # 正文里的图片/内嵌视频同样带着 ../../ 前缀（以 .work/<课程名>/ 为基准），
             # 合成到根目录后要去掉，否则指向 .work 的上一层、找不到文件。
-            parts['content'] = _relocate_media_paths(parts['content'])
+            parts['content'] = _relocate_media_paths(parts['content'], category)
             lectures.append(parts)
 
     if not lectures:
@@ -1708,7 +1711,9 @@ def _finalize_course(work_dir, output_dir, course_name):
     merged = [intro_item] + lectures
 
     html = _render_course_reader(course_name, merged)
-    out = os.path.join(output_dir, f'{course_name}.html')
+    dest_dir = os.path.join(output_dir, category) if category else output_dir
+    os.makedirs(dest_dir, exist_ok=True)
+    out = os.path.join(dest_dir, f'{course_name}.html')
     with open(out, 'w', encoding='utf-8') as f:
         f.write(html)
     logger.info("课程「%s」已合成 %s.html（课程介绍 + %d 讲）", course_name, course_name, len(lectures))
@@ -1784,6 +1789,7 @@ class ArticlePipeline:
         # 本次爬到的课程（安全文件名），爬虫结束时统一合成 + 清理
         self._courses = set()
         self._course_ids = {}   # course_name -> set of article_id（写 articles.json 记录）
+        self._course_cat = {}   # course_name -> category（合成落盘用；视频课/未分类为空）
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -1811,6 +1817,7 @@ class ArticlePipeline:
         # 判断数据结构
         if isinstance(item, ArticleItem):
             course_name = _safe_filename(item['course_name'])
+            self._course_cat.setdefault(course_name, item.get('category', '') or '')
             article_title = _safe_filename(item['article_title'])
 
             # 先下载音频；成功后拿到相对路径，稍后一起写进网页做成可播放音频条。
@@ -1949,6 +1956,7 @@ class ArticlePipeline:
                 os.path.join(self.file_dir, WORK_DIRNAME, course_name),
                 self.file_dir,
                 course_name,
+                self._course_cat.get(course_name, ''),
             )
 
     def _process_video(self, item):
@@ -1959,6 +1967,7 @@ class ArticlePipeline:
         的解密后 fMP4 再合并。
         """
         course_name = _safe_filename(item['course_name'])
+        self._course_cat.setdefault(course_name, item.get('category', '') or '')
         article_title = _safe_filename(item['article_title'])
         if not ffmpeg_available():
             logger.error(

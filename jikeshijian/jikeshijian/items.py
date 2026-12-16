@@ -12,6 +12,7 @@ import scrapy
 class CourseItem(scrapy.Item):
     course_id = scrapy.Field()                   # 课程id
     course_name = scrapy.Field()                 # 课程名称（column_title 优先）
+    category = scrapy.Field()                    # 所属分类（目录名）；视频课/未分类为空字符串
     course_subtitle = scrapy.Field()             # 副标题（column_subtitle）
     course_description = scrapy.Field()          # 课程介绍 HTML（column_intro）
     course_catalog_pic_url = scrapy.Field()      # 目录图片链接（learn/product 的 column.catalog_pic_url）
@@ -33,6 +34,7 @@ class ArticleItem(scrapy.Item):
     article_audio_time = scrapy.Field()    # 音频时长，形如 00:15:02（audio_time）
     course_id = scrapy.Field()
     course_name = scrapy.Field()
+    category = scrapy.Field()            # 所属分类（目录名）；视频课/未分类为空字符串
     chapter_id = scrapy.Field()         # 所属章节 id，用于合成阅读器时按「篇」分组
     comments = scrapy.Field()           # /serv/v4/comment/list 评论（最新=时间降序，sort=1）
     comments_essence = scrapy.Field()   # 同一接口评论（精选=点赞降序，sort=0，官网默认）
@@ -49,6 +51,7 @@ class ArticleItem(scrapy.Item):
 # 交给 ArticlePipeline 用真实播放器（Chrome）解密抓取并合并为 mp4（离线可看）。
 class VideoItem(scrapy.Item):
     course_name = scrapy.Field()
+    category = scrapy.Field()            # 所属分类（目录名）；视频课/未分类为空字符串
     article_title = scrapy.Field()
     video_id = scrapy.Field()
     m3u8_url = scrapy.Field()           # GetPlayInfo 返回的 m3u8 播放地址（备用）

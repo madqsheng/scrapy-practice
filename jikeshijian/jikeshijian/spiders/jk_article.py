@@ -60,28 +60,55 @@ def _classify_media(product):
     return _MEDIA_BY_TYPE.get(str(product.get('type') or '').strip(), 'text')
 
 
-def _course_html_path(file_dir, course_name):
-    """课程「合成页」在根目录的路径：<FILES_STORE>/<课程名>.html。
+def _course_html_path(file_dir, course_name, category=''):
+    """课程「合成页」的路径：图文课 <FILES_STORE>/<分类>/<课程名>.html，
+    视频课/未分类（category 为空）落在 <FILES_STORE>/<课程名>.html 根目录。
 
     文件名必须和 pipelines 落盘时一致（`_safe_filename`），否则课名里带
     : / ｜ 这类字符时会判断错位——明明有文件却以为没有，白爬一遍。
     """
     if not file_dir or not course_name:
         return ''
-    return os.path.join(file_dir, f'{_safe_filename(course_name)}.html')
+    base = os.path.join(file_dir, category) if category else file_dir
+    return os.path.join(base, f'{_safe_filename(course_name)}.html')
 
 
-def _course_already_done(file_dir, course_name):
-    """该课程是否已完整落地：根目录合成页存在且非空。
+def _course_already_done(file_dir, course_name, category=''):
+    """该课程是否已完整落地：合成页存在且非空。
 
     判「非空」是防上一轮合成时 Ctrl-C 留下半截文件——只判存在的话，
     这个残file 会永久挡掉这门课，以后再也补不上。
     返回 (是否已存在, 路径)。
     """
-    path = _course_html_path(file_dir, course_name)
+    path = _course_html_path(file_dir, course_name, category)
     if path and os.path.exists(path) and os.path.getsize(path) > 0:
         return True, path
     return False, path
+
+
+# settings.MY_COURSES 里视频课的特殊分类名：不分类、落根目录、排最后。
+VIDEO_CATEGORY = '视频课'
+
+
+def _flatten_my_courses(my_courses):
+    """把 MY_COURSES（dict: 分类 -> 课程列表）展平成有序的 [(分类, 课程名), ...]。
+
+    顺序规则：普通分类按书写顺序在前，视频课（特殊 key VIDEO_CATEGORY）无条件殿后。
+    视频课的 category 记作空字符串 ''（表示不分类、落根目录），与「未分类」同义。
+    兼容旧式平铺 list（此时所有课程 category 均为 ''）。
+    """
+    flat = []
+    if isinstance(my_courses, dict):
+        for cat, names in my_courses.items():
+            cat = str(cat)
+            if cat == VIDEO_CATEGORY:
+                cat = ''
+            for n in (names or []):
+                flat.append((cat, str(n)))
+    else:
+        for n in (my_courses or []):
+            flat.append(('', str(n)))
+    return flat
 
 
 class JkArticleSpider(scrapy.Spider):
@@ -415,8 +442,18 @@ class JkArticleSpider(scrapy.Spider):
             return self.courses
         if self.limit is not None:
             return None
-        mc = list(self.settings.get('MY_COURSES', []) or [])
-        return mc if mc else None
+        names = [n for _, n in _flatten_my_courses(self.settings.get('MY_COURSES', []) or [])]
+        return names if names else None
+
+    def _category_map(self):
+        """课程名 -> 分类 的映射（去空白兜底，容忍「MySQL 实战 vs MySQL实战」差异）。
+
+        视频课（特殊 key「视频课」）与兼容旧 list 时，category 均为空字符串 ''。
+        """
+        m = {}
+        for cat, name in _flatten_my_courses(self.settings.get('MY_COURSES', []) or []):
+            m.setdefault(_WS_RE.sub('', name), cat)
+        return m
 
     def _is_specified_mode(self):
         """是否处于「指定课程」模式：传了课程名 或 直接指定了课程 id。"""
@@ -504,6 +541,7 @@ class JkArticleSpider(scrapy.Spider):
         missing = []
         done_skipped = []
         file_dir = self.settings.get('FILES_STORE') or ''
+        cat_map = self._category_map()
         # 课程级跳过只在「裸跑 scrapy crawl jk」时生效：名单必须来自 settings.MY_COURSES，
         # 且命令行没传 courses / course_ids。命令行显式点名的课视为「我就是要爬这门」，
         # 一律不跳过（追更新时最常用）。
@@ -527,19 +565,20 @@ class JkArticleSpider(scrapy.Spider):
             hit, via_norm = _lookup(name)
             if hit:
                 cid, title = hit
+                cat = cat_map.get(_WS_RE.sub('', name), cat_map.get(_WS_RE.sub('', title), ''))
                 if via_norm:
                     self.logger.info("课程「%s」忽略空格差异后匹配到索引标题「%s」", name, title)
                 # —— 课程级跳过：根目录已有 <课程名>.html 就不爬这门 ——
                 # 放在这里（拿到 id、还没下发任何请求之前），所以命中的课程
                 # 连章节列表都不会去查，真正零请求。force=1 可绕过。
-                done, done_path = _course_already_done(file_dir, title)
+                done, done_path = _course_already_done(file_dir, title, cat)
                 if done and skip_done_courses and not self.force:
                     done_skipped.append(f"{title}（{os.path.getsize(done_path) / 1048576:.1f}MB）")
                     continue
                 if done and skip_done_courses and self.force:
                     self.logger.info("强制模式：虽已有 %s，仍按 force=1 重爬「%s」",
                                      os.path.basename(done_path), title)
-                resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}})
+                resolved.append({'id': cid, 'title': title, 'intro_html': '', 'column': {}, 'category': cat})
             else:
                 missing.append(name)
 
@@ -556,7 +595,7 @@ class JkArticleSpider(scrapy.Spider):
             for cid in self.course_ids:
                 if cid in resolved_ids:
                     continue
-                resolved.append({'id': cid, 'title': str(cid), 'intro_html': '', 'column': {}})
+                resolved.append({'id': cid, 'title': str(cid), 'intro_html': '', 'column': {}, 'category': ''})
         seen = set()
         uniq = []
         for c in resolved:
@@ -576,6 +615,13 @@ class JkArticleSpider(scrapy.Spider):
     def _emit_resolved(self, resolved_courses):
         """在按名解析出的课程基础上，追加「直接指定 id」的课程（MY_COURSE_IDS /
         -a course_ids），再统一下发。仅指定课程模式下才追加 id。"""
+        # 运行时解析路径拿到的 product dict 没有「分类」，这里按标题反查补上；
+        # 查不到（命令行点名的课不在 MY_COURSES 里）则 category 空，落根目录。
+        cat_map = self._category_map()
+        for c in resolved_courses:
+            if isinstance(c, dict):
+                c.setdefault('category',
+                             cat_map.get(_WS_RE.sub('', str(c.get('title', ''))), ''))
         if self._is_specified_mode() and self.course_ids:
             id_title = {}
             for p in self._products:
@@ -631,7 +677,8 @@ class JkArticleSpider(scrapy.Spider):
             priority=priority,
             meta={
                 'course_id': course['id'],
-                'course_name': course['title']
+                'course_name': course['title'],
+                'category': course.get('category', ''),
             }
         )
 
@@ -669,6 +716,7 @@ class JkArticleSpider(scrapy.Spider):
         item = CourseItem()
         item['course_id'] = course['id']
         item['course_name'] = d.get('column_title') or course.get('title', '')
+        item['category'] = course.get('category', '') or ''
         item['course_subtitle'] = d.get('column_subtitle', '') or ''
         item['course_description'] = d.get('column_intro') or course.get('intro_html', '') or ''
         item['course_catalog_pic_url'] = (course.get('column') or {}).get('catalog_pic_url', '') or ''
@@ -753,6 +801,7 @@ class JkArticleSpider(scrapy.Spider):
         for article in articles:
             course_id = response.meta['course_id']
             course_name = response.meta['course_name']
+            category = response.meta.get('category', '')
             article_id = article['id']
             article_title = article['article_title']
             # 视频课文章列表里带 video_id（文本/音频课为空）；用它判断该篇是否为视频。
@@ -794,6 +843,7 @@ class JkArticleSpider(scrapy.Spider):
                     meta={
                         'course_id': course_id,
                         'course_name': course_name,
+                        'category': category,
                         'article_id': article_id,
                         'article_title': article_title,
                         'video_id': video_id,
@@ -812,7 +862,7 @@ class JkArticleSpider(scrapy.Spider):
                 )
                 if os.path.exists(mp4_path):
                     self.logger.debug("视频已存在，校验清晰度：%s/%s", course_name, article_title)
-                yield from self._schedule_video(video_id, article_id, course_name, article_title)
+                yield from self._schedule_video(video_id, article_id, course_name, article_title, category)
 
     def parse_article(self, response):
         meta = response.meta
@@ -825,6 +875,7 @@ class JkArticleSpider(scrapy.Spider):
         item = ArticleItem()
         item['course_id'] = meta['course_id']
         item['course_name'] = meta['course_name']
+        item['category'] = meta.get('category', '')
         # 断点续爬：把「正在处理哪门课」更新到最新，中断时才知道停在哪
         self._current_course = meta['course_name']
         item['article_id'] = meta['article_id']
@@ -880,6 +931,7 @@ class JkArticleSpider(scrapy.Spider):
                 yield from self._schedule_video(
                     item['article_video_id'], meta['article_id'],
                     meta['course_name'], meta['article_title'],
+                    meta.get('category', ''),
                 )
 
         # 先取「精选」（sort=0，点赞降序，官网默认展示），成功后再取「最新」（sort=1，时间降序）
@@ -896,7 +948,7 @@ class JkArticleSpider(scrapy.Spider):
     # --------------------------------------------------------------------------- #
     # 视频课链路：video_play_auth -> GetPlayInfo -> VideoItem（下载合并在 pipeline）
     # --------------------------------------------------------------------------- #
-    def _schedule_video(self, video_id, article_id, course_name, article_title):
+    def _schedule_video(self, video_id, article_id, course_name, article_title, category=''):
         """发起 video_play_auth 请求（POST），成功后由 parse_video_play_auth 继续换取播放地址。"""
         Referer = 'https://time.geekbang.org/course/article/{}'.format(article_id)
         yield scrapy.Request(
@@ -910,6 +962,7 @@ class JkArticleSpider(scrapy.Spider):
                 'article_title': article_title,
                 'article_id': article_id,
                 'video_id': video_id,
+                'category': category,
             }
         )
 
@@ -981,6 +1034,7 @@ class JkArticleSpider(scrapy.Spider):
 
         item = VideoItem()
         item['course_name'] = meta['course_name']
+        item['category'] = meta.get('category', '')
         item['article_title'] = meta['article_title']
         item['video_id'] = meta['video_id']
         item['m3u8_url'] = m3u8_url
@@ -1126,7 +1180,7 @@ class JkArticleSpider(scrapy.Spider):
             'started_at': self._started_at,
             'updated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
             'mode': 'scrapy crawl jk（MY_COURSES）',
-            'planned': list(self._planned_names or (self.settings.get('MY_COURSES') or [])),
+            'planned': list(self._planned_names) or [n for _, n in _flatten_my_courses(self.settings.get('MY_COURSES') or [])],
             'done': list(self._done_courses),
             'in_progress': self._current_course,
             'failed': self._failed_info or {},
@@ -1213,10 +1267,11 @@ class JkArticleSpider(scrapy.Spider):
         if not store:
             return
         safe = _safe_filename(course_name)
+        cat = self._category_map().get(_WS_RE.sub('', course_name), '')
         work = os.path.join(store, WORK_DIRNAME, safe)
         if not os.path.exists(os.path.join(work, '课程介绍.html')):
             return
-        if _finalize_course(work, store, safe):
+        if _finalize_course(work, store, safe, cat):
             self._finalized.add(course_name)
             self.logger.info("【即时合并】课程「%s」已落地为 %s.html，继续下一门",
                              course_name, safe)
