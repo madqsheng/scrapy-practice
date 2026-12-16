@@ -61,27 +61,30 @@
 <div class="layout">
 <nav>
   <h2>目录</h2>
-  <a href="#overview">总览</a>
-  <a href="#prepare">运行前准备</a>
-  <a href="#cmds">四种模式命令</a>
+  <a href="#overview">一、总览</a>
+  <a href="#prepare">二、运行前准备</a>
+  <a href="#cmds">三、四种模式命令</a>
   <a class="sub" href="#cmd-all">① 全量</a>
   <a class="sub" href="#cmd-spec">② 指定课程</a>
   <a class="sub" href="#cmd-limit">③ 数量</a>
   <a class="sub" href="#cmd-rebuild">④ 重建索引</a>
-  <a href="#chains">四种模式请求链路</a>
+  <a href="#course-config">四、MY_COURSES 配置与保存结构</a>
+  <a class="sub" href="#config-courses">MY_COURSES 分类写法</a>
+  <a class="sub" href="#config-save">保存文件结构</a>
+  <a href="#chains">五、四种模式请求链路</a>
   <a class="sub" href="#chain-all">① 全量链路</a>
   <a class="sub" href="#chain-spec">② 指定课程链路</a>
   <a class="sub" href="#chain-limit">③ 数量链路</a>
   <a class="sub" href="#chain-rebuild">④ 重建索引链路</a>
   <a class="sub" href="#chain-common">通用内容爬取链路</a>
-  <a href="#incr">增量 / 跳过 / 续爬 / 提速</a>
+  <a href="#incr">六、增量 / 跳过 / 续爬 / 提速</a>
   <a class="sub" href="#incr-course-skip">课程级跳过</a>
   <a class="sub" href="#incr-resume">断点续爬 .resume.json</a>
   <a class="sub" href="#incr-article">文章级增量与 force</a>
   <a class="sub" href="#incr-template-fix">改模板后刷新存量</a>
   <a class="sub" href="#incr-rate">限速与限流守门</a>
   <a class="sub" href="#incr-video">视频复用 Chrome</a>
-  <a href="#faq">排查表</a>
+  <a href="#faq">七、排查表</a>
   <div class="ver">jk spider · 离线索引 534 门<br>最后更新 2026-12-14</div>
 </nav>
 
@@ -145,8 +148,64 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
 
   <div class="note">所有模式都可在末尾追加 <code>-a force=1</code> 强制全量重爬（忽略本地已存 HTML 的增量跳过）。</div>
 
+  <!-- ============ MY_COURSES 配置与保存结构 ============ -->
+  <h2 id="course-config">四、MY_COURSES 配置与保存结构</h2>
+  <p class="muted">这一章定两件事：<code>MY_COURSES</code> 里课程怎么按「分类」组织、爬完后磁盘上的目录长什么样。改动任何一处前先看这里。</p>
+
+  <h3 id="config-courses">4.1 MY_COURSES 怎么写（分类 dict）</h3>
+  <div class="card">
+    <p style="margin-top:0"><code>MY_COURSES</code> 不再是平铺列表，而是一个<b>「分类 → 课程列表」的 dict</b>。分类名同时就是落盘目录名。</p>
+    <pre><code>MY_COURSES = {
+    "操作系统": [
+        "计算机基础实战课",
+        "深入浅出计算机组成原理",
+        "趣谈Linux操作系统",
+        "操作系统实战45讲",
+    ],
+    "后端架构": [
+        "MySQL实战45讲",
+        "从0开始学架构",
+    ],
+    "视频课": [                    # 特殊 key：不分类、排最后
+        "AI Agent智能体实战课",
+        "DeepSeek Harness 极简入门",
+    ],
+}</code></pre>
+    <ul>
+      <li><b>dict 保序</b>：展平后顺序 = 书写顺序，其余模式与爬取顺序不变。</li>
+      <li><b>特殊 key「视频课」</b>：所有视频课写进这个 key，代码识别到就<b>不建分类目录、无条件排到最后</b>。</li>
+      <li><b>分类名即目录名</b>：一个分类 = 一层目录，别往分类名里塞 <code>/</code>（会变多级目录）。</li>
+    </ul>
+  </div>
+
+  <h3 id="config-save">4.2 保存文件结构</h3>
+  <div class="card">
+    <p style="margin-top:0">核心一句话：<b>只有 HTML 文档按分类分层，audio / video / img 三家完全不碰分类</b>，继续按课程名平铺。</p>
+    <pre><code>resource/jikeshijian/
+├── 操作系统/
+│   ├── 趣谈Linux操作系统.html
+│   ├── 操作系统实战45讲.html
+│   └── ...
+├── 后端架构/
+│   ├── MySQL实战45讲.html
+│   └── ...
+├── AI Agent智能体实战课.html          ← 视频课：不分类，直接根目录
+├── audio/
+│   └── 课程名/xxx.mp3                    ← 平铺，与分类无关
+├── video/
+│   └── 课程名/xxx.mp4                    ← 平铺，与分类无关
+└── img/
+    └── 课程名/xxx.jpg                    ← 平铺，与分类无关</code></pre>
+    <ul>
+      <li><b>图文课</b>：<code>&lt;分类&gt;/&lt;课程名&gt;.html</code>。</li>
+      <li><b>视频课</b>：<code>&lt;课程名&gt;.html</code> 直接落根目录，不进任何分类。</li>
+      <li><b>audio / video / img</b>：仍是 <code>&lt;目录名&gt;/&lt;课程名&gt;/</code>，这次改造<b>完全不动</b>。</li>
+      <li><b>运行痕迹</b>（<code>.work/</code>、<code>.resume.json</code>、<code>logs/</code>）仍按课程名，不进分类。</li>
+    </ul>
+  </div>
+
   <!-- ============ 链路 ============ -->
-  <h2 id="chains">四、四种模式请求链路（详细 + 图示）</h2>
+  <h2 id="chains">五、四种模式请求链路（详细 + 图示）</h2>
   <p class="muted">下面四种模式<b>分开</b>画清楚：每个模式先发哪个请求、做了什么、下一个请求又做什么，直到最后落盘。模式 ①/②/③ 在「拿到课程 id 之后」共用同一条「内容爬取链路」（见末尾）。</p>
 
   <!-- 模式1 -->
@@ -192,7 +251,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
       <li><b>① <span class="endpoint">POST serv/v3/learn/product</span></b>：负载 <code>{"data":{"ctype":1,"page":1,...}}</code>。返回你账号下已购/可看课程。响应分页，靠 <code>page_count</code> 翻到底。</li>
       <li><b>①' parse_product</b>：把每一页的课程塞进 <code>self._products</code> 跨页累加，直到最后一页。</li>
       <li><b>_finalize → _get_wanted</b>：因 <code>MY_COURSES=[]</code> 且无 <code>courses</code>/<code>limit</code>，<b>wanted = 全部课程</b>，直接进内容爬取。</li>
-      <li>之后走「通用内容爬取链路」（第四节末尾）。</li>
+      <li>之后走「通用内容爬取链路」（第五节末尾）。</li>
     </ul>
   </div>
 
@@ -412,7 +471,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
   </div>
 
   <!-- ============ 增量 ============ -->
-  <h2 id="incr">五、增量 / 跳过 / 续爬 / 提速</h2>
+  <h2 id="incr">六、增量 / 跳过 / 续爬 / 提速</h2>
   <p class="muted">这一章讲的是<b>运行时会自动发生的事</b>。不看就踩坑：很可能你加了课却没爬、或者中断后重跑把某个文件删了。先看对照表。</p>
 
   <table>
@@ -424,7 +483,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
     <tr><td><b>视频复用 Chrome</b></td><td>全局</td><td>整个进程一个浏览器，每集省 6~10 秒启动</td></tr>
   </table>
 
-  <h3 id="incr-course-skip">5.1 课程级跳过（只在裸跑时生效）</h3>
+  <h3 id="incr-course-skip">6.1 课程级跳过（只在裸跑时生效）</h3>
   <div class="card">
     <ul>
       <li><b>判定</b>：<code>resource/jikeshijian/&lt;课程名&gt;.html</code> 存在<b>且非空</b>（<code>size &gt; 0</code>），这门课整门不爬。</li>
@@ -436,7 +495,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
   </div>
   <div class="note"><b>必须知悉的副作用</b>：跳过是<b>无条件</b>的——只要 html 在，这门课以后<b>新增的章节也不会补</b>、缺的视频也不会补。这和你「更新中的课有多少下多少」的期待是冲突的。想追更新，就得先删 html 或加 <code>force=1</code> 重跑一次。日志里出现 <code>【整门跳过】</code> 就是在告诉你这件事。</div>
 
-  <h3 id="incr-resume">5.2 断点续爬（<code>.resume.json</code>）</h3>
+  <h3 id="incr-resume">6.2 断点续爬（<code>.resume.json</code>）</h3>
   <p class="muted">服务「跑到一半挂了」这个场景。只在裸跑 <code>scrapy crawl jk</code> 时启用，<code>-a courses</code> 等模式不建这个文件。</p>
   <div class="card">
     <p style="margin-top:0"><b>记录位置</b>：<code>resource/jikeshijian/.resume.json</code>，内容是</p>
@@ -456,23 +515,23 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
     </ul>
   </div>
   <div class="note"><b>重跑时会发生什么（必须知悉）</b>：下次执行 <code>scrapy crawl jk</code>，先看这个文件——<br>
-    <b>没有</b> → 普通运行，只受 5.1 的「已有 html 就跳过」约束。<br>
+    <b>没有</b> → 普通运行，只受 6.1 的「已有 html 就跳过」约束。<br>
     <b>有</b> → 判定为重跑：① 已完成的课不再爬；② <b>先把中断那门课的临时产物删掉</b>——<code>.work/&lt;课程&gt;/</code> 整个目录、<code>video/&lt;课程&gt;/*.part.mp4</code>、0 字节的 mp4；③ 从这门课开始往后继续。<br>
     <b>已下完的 mp4 不会被删</b>，重爬时按清晰度复用，不重下。<br>
     想重新全量开始，直接删掉 <code>.resume.json</code> 即可；反过来，<b>不要随手删它</b>，删了程序就不知道上次断在哪，会当新的一轮跑。</div>
 
-  <h3 id="incr-article">5.3 文章级增量与 <code>force</code></h3>
+  <h3 id="incr-article">6.3 文章级增量与 <code>force</code></h3>
   <div class="card">
     <ul>
       <li><b>默认即增量</b>：每篇文章先比对 <code>.work/&lt;课程&gt;/&lt;标题&gt;.html</code>，存在就跳过这一篇。</li>
-      <li><b>强制全量重爬</b>：追加 <code>-a force=1</code>，忽略本地已存、全部重抓（用于课程大更新或本地文件损坏），同时也绕过 5.1 的课程级跳过。</li>
+      <li><b>强制全量重爬</b>：追加 <code>-a force=1</code>，忽略本地已存、全部重抓（用于课程大更新或本地文件损坏），同时也绕过 6.1 的课程级跳过。</li>
       <li><b>结束汇总</b>：结束时打印 <code>【增量汇总】本次新抓 X 篇 | 跳过已存 Y 篇 | 整门跳过 Z 门</code>，一眼对账。</li>
     </ul>
   </div>
 
   <div class="note"><b>关键误区</b>：<code>scrapy crawl jk</code> 是增量模式，但<b>增量 =「本地有就跳过」</b>，不是「检查并自动更新」。跳过判断在抓文章<b>之前</b>就发生（<code>jk_article.py</code> 里 <code>os.path.exists</code> 命中即 <code>continue</code>），命中后连服务器请求都不发，更不会进 pipeline 重新渲染。所以<b>改了 <code>pipelines.py</code> 的 HTML 模板 / JS 后，已存文件不会自动刷新</b>——必须主动触发重渲。</div>
 
-  <h3 id="incr-template-fix">5.4 改模板 / JS 后，如何让存量文章吃到更新</h3>
+  <h3 id="incr-template-fix">6.4 改模板 / JS 后，如何让存量文章吃到更新</h3>
   <p class="muted">阅读页体验（图片灯箱、图注、评论「最新/精选」切换等）都写在 <code>pipelines.py</code> 的模板里。<b>模板只在文章被重新渲染时生成新 HTML</b>；增量模式把已存文章全跳过，新模板没机会跑。想让已落盘的文章也恢复这些交互，必须让它「重新渲染」——即加 <code>-a force=1</code> 关掉跳过逻辑。</p>
   <div class="card">
     <p style="margin-top:0"><b>两种等价命令</b></p>
@@ -488,7 +547,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
     </ul>
   </div>
 
-  <h3 id="incr-rate">5.5 限速与限流守门</h3>
+  <h3 id="incr-rate">6.5 限速与限流守门</h3>
   <div class="card">
     <p style="margin-top:0">参数都在 <code>settings.py</code>：<code>DOWNLOAD_DELAY=4</code>（叠加随机 0.5~1.5 倍，实际 <b>2~6 秒</b>一个请求）、<code>CONCURRENT_REQUESTS=2</code>。每讲固定 3 个请求（正文 + 精选评论 + 最新评论），正常约 <b>13 秒/讲</b>。</p>
     <p><b>撞限流时自动退避</b>，三个信号任一命中：<code>HTTP 429/451</code>、响应头 <code>X-GEEK-WARN</code> 含 rate/limit 字样、<code>X-RateLimit-Remaining: 0</code>。</p>
@@ -500,10 +559,10 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
       <li><b>重试</b>：451/429 已加进 <code>RETRY_HTTP_CODES</code>。以前它们在默认名单外，撞上会被当失败<b>直接丢掉</b>，等于毫无防护。</li>
     </ul>
   </div>
-  <div class="note"><b>看到 <code>【限流】</code> 该怎么办</b>：不用管，程序会自己降速重试。<b>连续多次</b>出现、且间隔已被顶到 180 秒，说明对面风控已经盯上了——日志会直接提示停一停。这时候<b>手动中断、过一阵再跑</b>最安全（中断会自动留下 <code>.resume.json</code>，见 5.2，下次接着爬）。<br>
+  <div class="note"><b>看到 <code>【限流】</code> 该怎么办</b>：不用管，程序会自己降速重试。<b>连续多次</b>出现、且间隔已被顶到 180 秒，说明对面风控已经盯上了——日志会直接提示停一停。这时候<b>手动中断、过一阵再跑</b>最安全（中断会自动留下 <code>.resume.json</code>，见 6.2，下次接着爬）。<br>
   <b>为什么关掉了 AutoThrottle</b>：它按「响应延迟」调速，而撞限流时服务器是秒回的，它会判定「服务器很快」从而<b>继续加速</b>，方向恰好相反。</div>
 
-  <h3 id="incr-video">5.6 视频抓取复用一个 Chrome</h3>
+  <h3 id="incr-video">6.6 视频抓取复用一个 Chrome</h3>
   <div class="card">
     <ul>
       <li><b>整个进程只留一个 Chrome</b>：每个视频开播前清掉上一个的播放器、MediaSource 和缓冲区，不再每集重起浏览器。单集启动开销从 <b>6~10 秒降到 1~2 秒</b>。</li>
@@ -515,7 +574,7 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
   <div class="note"><b>4x 倍速是硬件上限，不是配置问题</b>：1080p 在 4 倍速下等于每秒解码 120 帧，本机只有 2 个逻辑核、Chrome 还是软解。实测 6x/8x 跑出来的文件字节数与 4x 完全相同——播放器/CPU 顶住了。想更快只能换硬件，或接受 720p（不推荐）。抓取耗时 ≈ <b>视频时长 ÷ 4</b>。</div>
 
   <!-- ============ 排查 ============ -->
-  <h2 id="faq">六、排查表</h2>
+  <h2 id="faq">七、排查表</h2>
   <table>
     <tr><th>现象</th><th>原因 / 处理</th></tr>
     <tr><td>请求返回 <code>451</code></td><td>缺 <code>Referer/Origin/Accept</code> 头（重建模式已内置）；常规爬取由中间件注入，一般不出。</td></tr>
@@ -527,8 +586,8 @@ scrapy crawl jk -a course_ids="101170001,101128701"</code></pre>
     <tr><td>Cookie 失效（大量 401/空）</td><td>更新 <code>settings.py</code> 的 <code>MY_COOKIE</code>，重建索引同样吃这一处。</td></tr>
     <tr><td>视频课文章生成了，但点开没有视频 / 视频打不开</td><td>多半是没装 <code>ffmpeg</code>，或当初是<b>增量跳过</b>没触发视频下载。装好 ffmpeg 后，对该课加 <code>-a force=1</code> 重跑一次即可补下 mp4（HTML 里已预留 <code>视频/&lt;标题&gt;.mp4</code> 引用）。</td></tr>
     <tr><td>视频下载报错 / 日志提示「视频下载失败」</td><td>阿里云 STS 令牌约 4 分钟过期，<code>video_play_auth → GetPlayInfo → 下载</code> 必须在同一次爬取内连完（代码已保证）；失败多为网络/代理或 <code>ffmpeg</code> 缺失，看具体报错。</td></tr>
-    <tr><td>某门课在名单里，但日志说<b>【整门跳过】</b>、一个请求都没发</td><td>5.1 的课程级跳过生效了：<code>resource/jikeshijian/&lt;课程名&gt;.html</code> 已存在且非空。要重爬加 <code>-a force=1</code>，或删掉那个 html。</td></tr>
-    <tr><td>重跑时日志出现<b>【续跑】清理…</b>，有目录被删了</td><td>正常。5.2 会先删掉中断那门课的 <code>.work/&lt;课程&gt;/</code> 和 <code>*.part.mp4</code> 再重爬；<b>已下完的 mp4 不会被动</b>。</td></tr>
+    <tr><td>某门课在名单里，但日志说<b>【整门跳过】</b>、一个请求都没发</td><td>6.1 的课程级跳过生效了：<code>resource/jikeshijian/&lt;课程名&gt;.html</code> 已存在且非空。要重爬加 <code>-a force=1</code>，或删掉那个 html。</td></tr>
+    <tr><td>重跑时日志出现<b>【续跑】清理…</b>，有目录被删了</td><td>正常。6.2 会先删掉中断那门课的 <code>.work/&lt;课程&gt;/</code> 和 <code>*.part.mp4</code> 再重爬；<b>已下完的 mp4 不会被动</b>。</td></tr>
     <tr><td>日志频繁出现<b>【限流】</b>、间隔一路涨到 180 秒</td><td>对面风控已介入。让程序自己退避即可；连续出现就手动中断、过一阵再跑（会自动留 <code>.resume.json</code> 接着爬）。<b>别把 <code>DOWNLOAD_DELAY</code> 调小硬顶</b>，那是在拿账号赌。</td></tr>
   </table>
 
