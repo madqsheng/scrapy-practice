@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>前端专家成长路径 · 从零基础到专家</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --panel:#fff; --ink:#1f2329; --sub:#5b6168; --line:#e5e7eb;
+    --brand:#1769ff; --brand-soft:#e8f0ff; --green:#18a058; --green-soft:#e7f6ee;
+    --amber:#d98b1f; --amber-soft:#fdf3e3; --purple:#7c3aed; --purple-soft:#f1ebfd;
+    --code-bg:#f3f4f6;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.75;font-size:15px}
+  .layout{display:flex;min-height:100vh}
+  nav{position:sticky;top:0;align-self:flex-start;height:100vh;width:250px;flex:none;
+    background:var(--panel);border-right:1px solid var(--line);padding:22px 14px;overflow:auto}
+  nav h2{font-size:13px;letter-spacing:.08em;color:var(--sub);margin:0 0 12px;text-transform:uppercase}
+  nav a{display:block;color:var(--sub);text-decoration:none;padding:7px 10px;border-radius:8px;font-size:13.5px}
+  nav a:hover{background:var(--brand-soft);color:var(--brand)}
+  nav a.sub{padding-left:24px;font-size:13px;color:#8a9099}
+  main{flex:1;max-width:940px;margin:0 auto;padding:40px 48px 90px}
+  h1{font-size:28px;margin:0 0 6px}
+  .lead{color:var(--sub);margin:0 0 30px}
+  h2{font-size:21px;margin:40px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}
+  h3{font-size:17px;margin:26px 0 10px}
+  p{margin:10px 0}
+  code{background:var(--code-bg);padding:2px 6px;border-radius:5px;font-family:"SFMono-Regular",Consolas,monospace;font-size:13px;color:#c0252b}
+  pre{background:#0f1115;color:#e6edf3;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.6}
+  pre code{background:none;color:inherit;padding:0}
+  table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--brand-soft);color:var(--brand);font-weight:600}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:16px 0}
+  .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:20px;margin-right:8px}
+  .t1{background:var(--brand-soft);color:var(--brand)}
+  .t2{background:var(--green-soft);color:var(--green)}
+  .t3{background:var(--amber-soft);color:var(--amber)}
+  .muted{color:var(--sub);font-size:13.5px}
+  .note{border-left:4px solid var(--amber);background:var(--amber-soft);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:13.5px}
+  .ok{border-left:4px solid var(--green);background:var(--green-soft)}
+  .qa{margin:18px 0;padding:0}
+  .qa .q{font-size:16.5px;font-weight:700;color:var(--brand);margin-bottom:6px}
+  .scenario{background:var(--purple-soft);border-radius:8px;padding:10px 14px;margin:10px 0;font-size:13.5px}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:5px 0}
+  .footer{margin-top:50px;padding-top:16px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h2>目录</h2>
+  <a href="#roadmap">一、前端专家成长路径</a>
+  <a class="sub" href="#s1">阶段一：搭地基</a>
+  <a class="sub" href="#s2">阶段二：吃透 JS</a>
+  <a class="sub" href="#s3">阶段三：TypeScript</a>
+  <a class="sub" href="#s4">阶段四：框架主线</a>
+  <a class="sub" href="#s5">阶段五：工程化</a>
+  <a class="sub" href="#s6">阶段六：性能优化</a>
+  <a class="sub" href="#s7">阶段七：扩展方向</a>
+  <a class="sub" href="#core">最小必学主线</a>
+  <a href="#soul">二、四个灵魂问题</a>
+  <a class="sub" href="#q1">Q1 为什么动浏览器</a>
+  <a class="sub" href="#q2">Q2 为什么学 TS</a>
+  <a class="sub" href="#q3">Q3 为什么工程化/webpack</a>
+  <a class="sub" href="#q4">Q4 性能优化举例</a>
+</nav>
+
+<main>
+  <h1>前端专家成长路径</h1>
+  <p class="lead">从零基础到前端专家：一条主线 + 7 个阶段的课程清单，以及四个最常卡住的「灵魂问题」。</p>
+
+  <!-- ================= 一、路径 ================= -->
+  <h2 id="roadmap">一、前端专家成长路径（课程清单）</h2>
+  <p class="muted">课程均来自极客时间。标注 <b>加粗</b> 的是该阶段必学主线，未加粗为选学/进阶。</p>
+
+  <h3 id="s1"><span class="tag t1">阶段一</span>搭地基：建立「前端是什么」的体系认知</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：零散懂点 HTML/CSS/JS，但串不起来。</p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>重学前端</b></td><td>程劭非（winter，前手机淘宝前端负责人）</td><td>打通 JS/HTML/CSS/浏览器四大脉络，40+ 前端难点，把零散知识点变成体系</td></tr>
+      <tr><td><b>浏览器工作原理与实践</b></td><td>李兵</td><td>页面渲染核心流程、JS 运行机制、性能优化底层逻辑、网络与安全。<b>不懂浏览器，当不了专家</b></td></tr>
+    </table>
+  </div>
+
+  <h3 id="s2"><span class="tag t1">阶段二</span>吃透 JavaScript（前端唯一编程语言）</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：语法会写，但闭包、this、异步、原型一深究就懵。</p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>JavaScript核心原理解析</b></td><td>周爱民（《JavaScript 语言精髓》作者）</td><td>JS 语言本质：作用域、闭包、原型、异步机制，重构语言认知</td></tr>
+      <tr><td>JavaScript进阶实战课（选学）</td><td>石川</td><td>编程模式、JS 算法与设计模式，用「点线面」搭建思维框架</td></tr>
+    </table>
+  </div>
+
+  <h3 id="s3"><span class="tag t1">阶段三</span>上 TypeScript（中大型项目标配）</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：JS 动态类型在大型项目里踩坑太多，团队协作、重构吃力。</p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>TypeScript开发实战</b>（入门选这个）</td><td>梁宵</td><td>TS 核心概念、工程配置、四种前端应用的 TS 开发、类型思维</td></tr>
+      <tr><td>重学TypeScript（进阶）</td><td>周爱民</td><td>TS 语言精髓、JS→TS 迁移最佳实践、项目跟练</td></tr>
+    </table>
+  </div>
+
+  <h3 id="s4"><span class="tag t1">阶段四</span>框架主线（Vue 或 React，精一门、另一门略懂）</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：真正「做页面/做应用」的主战场。<b>Vue 更易上手，建议小白先 Vue</b>。</p>
+    <p><b>Vue 路线（四门，由浅入深）：</b></p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>Vue开发实战</b></td><td>唐金州（Ant Design Vue 作者）</td><td>Vue 核心+原理、Vue 生态、从 0 搭大型项目</td></tr>
+      <tr><td><b>玩转Vue 3全家桶</b></td><td>大圣（前百度前端架构师）</td><td>Vue3 新特性+源码解读、5 大重难点、衔接 6 大前端深水区</td></tr>
+      <tr><td><b>Vue 3 企业级项目实战课</b></td><td>杨文坚</td><td>从 0 到 1 实现运营平台，Webpack/Rollup/Vite 三大构建工具、全栈视野</td></tr>
+      <tr><td>Vue.js设计与实现（专家级）</td><td>HcySunYang（Vue 官方成员）</td><td>Vue3 响应系统、渲染器、组件机制源码深度剖析</td></tr>
+    </table>
+    <p><b>React 路线（三门）：</b></p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>React实战进阶45讲</b></td><td>王沛（eBay 资深专家）</td><td>React 技术栈、设计模式、大型项目</td></tr>
+      <tr><td><b>React Hooks 核心原理与实战</b></td><td>王沛</td><td>Hooks 学习路径、业务场景最佳实践</td></tr>
+      <tr><td>现代React Web开发实战</td><td>宋一玮</td><td>React 新版本、函数组件+Hooks、工程化</td></tr>
+    </table>
+  </div>
+
+  <h3 id="s5"><span class="tag t1">阶段五</span>工程化构建（开发 → 上线必经）</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：代码写完了，怎么打包、怎么让它跑快点、体积小点。</p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>玩转webpack</b></td><td>程柳锋（腾讯高级工程师）</td><td>打包基础+进阶、体积/速度优化策略、构建原理、健壮配置</td></tr>
+    </table>
+  </div>
+
+  <h3 id="s6"><span class="tag t1">阶段六</span>性能优化（专家分水岭）</h3>
+  <div class="card">
+    <p style="margin-top:0"><b>场景</b>：功能都会写了，还能再往前一步的地方。</p>
+    <table>
+      <tr><th>课程</th><th>讲师</th><th>教会你什么</th></tr>
+      <tr><td><b>前端全链路优化实战课</b></td><td>唐俊开</td><td>数据指标、实时监控告警、10+ 前端高频难题</td></tr>
+    </table>
+  </div>
+
+  <h3 id="s7"><span class="tag t1">阶段七</span>扩展方向（按兴趣/业务选）</h3>
+  <div class="card">
+    <table>
+      <tr><th>方向</th><th>课程</th><th>教会你什么</th></tr>
+      <tr><td>通往全栈</td><td>Node.js开发实战（杨浩）</td><td>Node 后端 + BFF 层，前端转全栈的桥</td></tr>
+      <tr><td>小程序</td><td>微信小程序全栈开发实战（李艺）</td><td>电商小程序 + 云开发全栈</td></tr>
+      <tr><td>跨端移动</td><td>Flutter核心技术与实战（陈航）</td><td>Dart + Flutter 跨平台；另有 React Native 新架构实战课</td></tr>
+      <tr><td>桌面端</td><td>Electron开发实战（邓耀龙）</td><td>用 Web 技术做桌面应用</td></tr>
+      <tr><td>AI 赋能</td><td>前端工程师的AI实战课（柳博文）</td><td>AI+前端、视觉 AI、组件识别</td></tr>
+      <tr><td>全栈总览</td><td>全栈工程师修炼指南（四火）</td><td>Web 全栈技能树、技术选型</td></tr>
+    </table>
+  </div>
+
+  <h3 id="core"><span class="tag t2">主线</span>最小必学路径（7 门）</h3>
+  <div class="card ok">
+    <pre><code>重学前端 → 浏览器原理 → JS核心原理 → TypeScript → 一个框架(Vue或React) → webpack → 性能优化</code></pre>
+    <p style="margin-bottom:0">这 7 门吃透，你就已经是「有体系的前端」了，阶段七按需扩展。</p>
+  </div>
+
+  <!-- ================= 二、灵魂问题 ================= -->
+  <h2 id="soul">二、四个灵魂问题</h2>
+
+  <div class="qa">
+    <div class="q" id="q1">Q1 为什么前端开发还要懂浏览器？</div>
+    <p><b>一句话：浏览器是前端代码的「操作系统」/执行环境，不懂它，出了问题只能瞎猜。</b> 前端代码最终是跑在浏览器里的，就像 C 程序跑在操作系统上——你不懂运行环境，就没法定位问题、更没法优化。</p>
+    <p>具体会卡住你的场景：</p>
+    <ul>
+      <li><b>页面渲染流程</b>：为什么页面白屏？为什么改个样式会卡（重排 reflow vs 重绘 repaint）？为什么 <code>transform</code> 动画流畅、<code>left/top</code> 动画卡？不懂渲染流程（DOM→CSSOM→渲染树→布局→绘制→合成），就不知道哪些操作会触发昂贵的重排，只能「感觉卡，但不知道为什么」。</li>
+      <li><b>JS 运行机制</b>：为什么 <code>setTimeout(fn, 0)</code> 不是立即执行？为什么 <code>Promise.then</code> 比 <code>setTimeout</code> 先跑？为什么页面点按钮没反应（主线程被长任务阻塞）？——这背后是「事件循环 + 微任务/宏任务」。</li>
+      <li><b>性能优化底层逻辑</b>：首屏 3 秒用户流失，到底是网络慢、JS 阻塞、还是渲染慢？不懂浏览器的加载流程（HTML 解析→资源加载→JS 执行→渲染），你只会「压缩图片」，而不会想到「JS 阻塞了解析，加 <code>defer/async</code>」或「没做 CDN/缓存」。</li>
+      <li><b>网络与安全</b>：什么是跨域 CORS？为什么接口 403？XSS/CSRF 是什么？——这些都要懂同源策略、网络协议、安全机制。</li>
+    </ul>
+    <div class="scenario">典型场景：一个几万条数据的列表滚动很卡。懂浏览器的人知道是频繁触发布局，用「虚拟滚动」只渲染可视区解决；不懂的人只会加个 loading 硬扛。</div>
+  </div>
+
+  <div class="qa">
+    <div class="q" id="q2">Q2 JS 会了，为什么要学 TS？TS 和 JS 什么关系？</div>
+    <p><b>关系：TS 是 JS 的超集（JS + 类型系统），TS 编译后就是纯 JS，浏览器只认 JS。</b></p>
+    <pre><code>TS 源码（带类型标注）  --编译-->  纯 JS（类型被擦掉）  --运行-->  浏览器</code></pre>
+    <p>类比：JS 是「白话文」，TS 是「白话文 + 标签批注」。你写 <code>name: string</code> 标了类型，编译时这些标签被擦掉，剩下的还是白话文。</p>
+    <p><b>什么场景 JS 开始吃力、必须上 TS：</b></p>
+    <ul>
+      <li><b>类型错误拖到运行时才炸</b>：<code>user.name.toUpperCase()</code>，如果 <code>name</code> 是 <code>undefined</code>，JS 运行到这行才报错（可能已经在生产环境炸了）；TS 在写代码时就标红「name 可能是 undefined」。</li>
+      <li><b>大型项目重构是灾难</b>：改了 <code>user</code> 的结构，但不知道还有哪些地方引用了 <code>user.name</code>，全项目搜字符串、漏一处埋一个 bug；TS 改类型后，所有引用处编译器立即标红，一个不漏。</li>
+      <li><b>接口字段对不上</b>：后端说返回 <code>{userName: 'x'}</code>，你写 <code>data.name</code>，JS 拿到 <code>undefined</code> 还不报错，排查半天；TS 给接口定义类型，写错字段直接报错。</li>
+      <li><b>编辑器提示</b>：TS 让编辑器知道变量类型，自动补全、跳转定义、重构、报错提示全都变好用。</li>
+    </ul>
+    <div class="note">小脚本、玩具项目 JS 完全够；项目一大、人一多、要重构，JS 的「没类型」就从省事变成坑。TS 用「写代码时多标几个类型」换「编译期拦掉一大类错误 + 编辑器全程提示」。</div>
+  </div>
+
+  <div class="qa">
+    <div class="q" id="q3">Q3 为什么要工程化构建？webpack 是什么？什么场景需要？</div>
+    <p><b>工程化的本质：把「开发形态」的源码，变成「浏览器能高效跑」的产物。</b></p>
+    <p>为什么需要：</p>
+    <ul>
+      <li><b>浏览器不认识你的新语法/框架语法</b>：你写的 <code>.vue</code> / <code>.jsx</code> 组件、ES6+ 语法、TS——浏览器原生根本不认识，必须有个工具「翻译」成浏览器懂的 JS/CSS。</li>
+      <li><b>模块化</b>：现代前端是几百上千个文件互相 <code>import</code>，浏览器不能直接加载这么多文件（请求爆炸），需要打包合并成几个文件。</li>
+      <li><b>优化产物</b>：压缩代码、tree-shaking（删掉没用的代码）、代码分割（按需加载）、加 hash（利于缓存）。</li>
+    </ul>
+    <p><b>webpack 是什么</b>：一个「打包器」（bundler）。把一堆模块（JS/图片/CSS/字体）当原料，经过 loader（翻译器）+ plugin（插件）这道「流水线」，最终输出一个或几个优化过的静态文件。</p>
+    <div class="scenario">什么场景需要：只要用了 Vue/React/TS/ES6+ 模块化，就必须有构建工具（webpack/vite/rollup）。手写纯 HTML+JS 的小页面确实不需要；但只要上了框架、要上线生产，就绕不开。</div>
+  </div>
+
+  <div class="qa">
+    <div class="q" id="q4">Q4 前端性能优化：什么时候需要优化？怎么优化？</div>
+    <p><b>核心：性能优化是「先度量、再优化」，数据驱动，不是玄学。</b></p>
+    <p><b>什么时候需要优化（典型信号）：</b></p>
+    <ul>
+      <li>首屏加载 &gt; 3 秒，用户流失严重</li>
+      <li>页面滚动/动画卡顿</li>
+      <li>用户反馈「慢、卡」</li>
+      <li>监控数据显示白屏时间长、可交互时间慢</li>
+    </ul>
+    <p><b>怎么优化（分场景举例）：</b></p>
+    <table>
+      <tr><th>场景</th><th>问题</th><th>优化手段</th></tr>
+      <tr><td>首屏慢（加载侧）</td><td>首页要加载 2MB JS + 大图，3 秒才出来</td><td>代码分割/懒加载（路由切到才加载）、图片压缩+WebP+懒加载+CDN、关键 CSS 内联、资源预加载 preload/prefetch、加 hash 长缓存</td></tr>
+      <tr><td>交互卡顿（运行侧）</td><td>一万条数据滚动像幻灯片</td><td>减少重排重绘（transform/opacity 代替 left/top、批量改 DOM）、长任务拆分（Web Worker/时间切片）、虚拟滚动只渲染可视区</td></tr>
+      <tr><td>接口慢/数据问题</td><td>要等 5 个接口串行返回才出内容</td><td>接口并行、缓存、SSR 服务端渲染/预渲染、骨架屏先出框架占位</td></tr>
+      <tr><td>内存泄漏</td><td>页面越用越卡，切走再回来内存涨</td><td>清理定时器、事件监听、闭包引用（这需要懂 JS 运行机制和浏览器 GC）</td></tr>
+    </table>
+    <div class="note">「怎么优化」分加载侧（打包、缓存、图片、懒加载）和运行侧（重排重绘、长任务、虚拟滚动）。而所有优化手段的底层，都回到 Q1 的「浏览器原理」——<b>浏览器原理是前端性能优化的地基</b>。</div>
+  </div>
+
+  <div class="footer">
+    本文档根据极客时间课程目录（course_index.json）整理，课程介绍来自官方 column/intro 接口实查。2026-12-17。
+  </div>
+</main>
+</div>
+</body>
+</html>
